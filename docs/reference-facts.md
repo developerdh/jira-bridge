@@ -9,9 +9,11 @@
 - 搜索：`POST /rest/api/2/search`，body `{ jql, startAt, maxResults, fields }`，响应含 `issues`、`total`（精确）、`startAt`、`maxResults`；`fields` 缺省为 `*navigable`。
 - 富文本：wiki markup / 纯文本，非 ADF。
 - 用户标识：`name`（用户名），用户查询 `GET /user/search?username=`。
-- 常用端点：`GET /myself`、`GET /project`、`GET /status`、`GET /project/{key}/statuses`、`GET /field`、`GET /issuetype`、`GET /issue/{key}`、`GET/POST /issue/{key}/comment`、`GET/POST /issue/{key}/transitions`、`PUT /issue/{key}/assignee`、`GET /issue/createmeta?projectKeys=...&issuetypeNames=...&expand=projects.issuetypes.fields`。
-- 创建 Issue 元数据：`createmeta` 返回各「项目×问题类型」的字段清单与 `required` 标记；必填字段可包含 `customfield_*`，自定义字段 ID 跨实例不唯一，值形状按字段类型各异。
-- 附件 multipart 需 `X-Atlassian-Token: no-check`。
+- 常用端点：`GET /myself`、`GET /project`、`GET /status`、`GET /project/{key}/statuses`、`GET /field`、`GET /issuetype`、`GET /issue/{key}`、`GET/POST /issue/{key}/comment`、`GET/POST /issue/{key}/transitions`、`PUT /issue/{key}/assignee`、`GET /issue/createmeta?projectKeys=...&issuetypeIds=...&expand=projects.issuetypes.fields`。
+- 流转字段：`GET /issue/{key}/transitions?expand=transitions.fields` 返回流转界面字段元数据（`required`、`schema`、`allowedValues`、`hasDefaultValue`）；工作流 validator 必填字段可能不出现在该元数据中，POST 流转仍可能返回 400。
+- 状态类别：状态名称可自定义且无数量限制，但 `statusCategory` 是系统固定三类（`new` / `indeterminate` / `done`），每个自定义状态必须归属其一，不能新建类别。
+- 创建 Issue 元数据：`createmeta` 返回各「项目×问题类型」的字段清单与 `required` 标记；必填字段可包含 `customfield_*`，自定义字段 ID 跨实例不唯一，值形状按字段类型各异；支持按 `issuetypeIds` 定位问题类型。
+- 附件：`GET /issue/{key}?fields=attachment` 返回 `fields.attachment[]`（`id`、`filename`、`size`、`mimeType`、`author`、`created`、`content`）；DC 的 `content` 指向 `/secure/attachment/{id}/{filename}`，部分 DC 实例经 SSO/2FA 时可能返回登录页。附件 multipart 上传需 `X-Atlassian-Token: no-check`。wiki 附件语法：`[^filename.ext]` 为附件链接，`!filename.png!` 为图片嵌入。
 
 ## Jira Cloud v3 差异（仅作 profile 扩展依据）
 

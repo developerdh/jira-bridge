@@ -4,26 +4,27 @@
 
 ## 环境前置
 
-- Node.js 与包管理器：以各包 `package.json` 的 `engines` 与 `packageManager` 为准，建议使用受管 Node LTS 与 pnpm。
+- Node.js 与包管理器：Node >= 22、pnpm >= 10（D-42）；具体以各包 `package.json` 的 `engines` 与 `packageManager` 为准。
 - Jira 验证环境：Jira Data Center v8.21.0 实例及具备相应项目权限的 PAT（Bearer 认证）。无实例时仅能运行契约测试与模拟 fixture，不承担端到端验证。
 - 无 Cloud 验证要求：Cloud v3 首期仅保留接口与配置位。
 
 ## 包关系与本地联调
 
-- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`；core 不依赖 MCP，两包均不依赖任何 agent 壳。
-- 发布顺序：先 core，再 mcp-server；下游壳按 `@jira-bridge/core` 的具体版本依赖。
+- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，初始版本均为 `0.1.0`（D-60）；core 不依赖 MCP，两包均不依赖任何 agent 壳。
+- 发布顺序：先 core，再 mcp-server；下游壳按 `@jira-bridge/core` 的具体版本依赖（`package.json` 精确版本，首期本地依赖接入，私有 registry 发布渠道待定）。
 - 本地联调：下游 `dsh-jira-panel` 通过包管理器 link 指向本仓 core 的构建产物；core 变更后重新构建，下游再刷新依赖与类型。
-- 跨仓设计引用以 `D-xx` 为锚点，core 包发布时附带 `docs/shared/02-decisions.md`；跨仓锚点 CI 校验只输出警告，不使构建失败。
+- 随包文件：prepack 将 `docs/core-contract.md`、`docs/shared/02-decisions.md`、`docs/shared/07-config-and-constraints.md` 复制到 `packages/core` 包根目录并随包同版本发布（D-27、D-60）。
+- 跨仓设计引用以 `D-xx` 为锚点，版本以壳 `package.json` 精确依赖的 `@jira-bridge/core` 版本为准；壳对契约版本与 `D-xx` 锚点的 CI 校验均只输出警告（exit 0），不使构建失败；依赖方向检查为硬约束（C-01、C-15）。
 
 ## 验证入口
 
 | 层次 | 验证内容 |
 |---|---|
 | 依赖边界 | core 的依赖方向检查：源码不得出现壳概念或壳依赖（C-01、C-02） |
-| core 契约 | dc-v8.21 profile 契约、五项差异切面、错误归一化、JQL 安全与互斥 |
-| 降级路径 | 空能力集、部分注入、凭据缺失、日志缺失 |
-| 服务与工具 | 只读查询闭环、评论/流转/指派、createmeta、全量注册与 allowlist 切换 |
-| MCP | Streamable HTTP 端点、会话标识、协议版本头、Origin 与鉴权、多客户端隔离 |
+| core 契约 | dc-v8.21 profile 契约、五项差异切面、错误归一化、JQL 安全与互斥、状态与字段归一化、DTO 与数值上限 |
+| 降级路径 | 空能力集、部分注入、凭据缺失、日志缺失、直连旁路、未实装 profile、`boundBaseUrl` 不一致拒绝 |
+| 服务与工具 | 14 工具全集与规范 JSON Schema、只读查询闭环、带必填字段流转（内部读元数据 + 本地校验失败不发 POST + `hasDefaultValue` 豁免 + `screenFields`）、指派参数互斥、createmeta、全量注册与 allowlist 切换、`ToolResult` 错误模型 |
+| MCP | Streamable HTTP 端点、强制会话标识、协议版本头、两层鉴权（每请求 `X-Jira-PAT`、缺 PAT 400）、回环 `Authorization` 规则、会话 `session.ttlMs`/`maxSessions` 配置与满员 503、多客户端隔离、结果序列化 |
 | 端到端 | 连接真实 DC v8.21.0 实例执行查询与写操作 |
 
 ## 开放指导

@@ -72,7 +72,7 @@
 <div class="wrap">
 <header>
   <h1>Jira 面板架构规划 <span class="tag core">core 零宿主依赖</span><span class="tag opt">MCP 选装</span></h1>
-  <div class="sub">两个独立逻辑项目，包边界等同仓库边界 · 单向依赖 <b>壳 → core</b> · 首期实装 Jira DC v8.21.0 / REST v2</div>
+  <div class="sub">两个独立 git 仓，core 与 mcp-server 为 jira-bridge 内独立包 · 单向依赖 <b>壳 → core</b> · 首期实装 Jira DC v8.21.0 / REST v2</div>
 </header>
 
 <div class="diagram">
@@ -84,15 +84,15 @@
     </div>
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--green)"></span>host 层</div>
-      <div class="item"><b>rooms / routes</b>：<span class="mono">/jira/api</span> 统一信封，callApi 通道</div>
-      <div class="item"><b>工具注册</b>：core 工具 + <span class="mono">jira_panel_bind/get/unbind</span></div>
+      <div class="item"><b>host routes</b>：<span class="mono">/jira/api</span> 统一信封，callApi 通道</div>
+      <div class="item"><b>工具注册</b>：core 14 工具注册进宿主运行时 + 3 个绑定工具（<span class="mono">jira_panel_bind</span> / <span class="mono">jira_panel_get_binding</span> / <span class="mono">jira_panel_unbind</span>）</div>
       <div class="item"><b>port 实现</b>：CredentialsProvider / ConfigStore / Logger</div>
     </div>
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--green)"></span>client 层</div>
       <div class="item"><b>侧栏</b>：<span class="mono">sidebar.right.pane.tab</span> + <span class="mono">sidebar.panellist</span> + 开始页卡片</div>
       <div class="item"><b>设置</b>：<span class="mono">settings.section</span> / <span class="mono">plugins.*</span> 同源 SettingsCard</div>
-      <div class="item"><b>面板</b>：页签式紧凑 tab 条 · 共享查询上下文 · 首期仅 <b>issues</b></div>
+      <div class="item"><b>面板</b>：页签式紧凑 tab · 首期仅 <b>issues</b> · 只读 + 跳转链接</div>
       <div class="item"><b>绑定</b>：面板内联绑定/编辑/解绑 · 未绑定不查不展示</div>
       <div class="item"><b>样式</b>：单文件 CSS 注入 · token 浅/深适配 · <span class="mono">jira_</span> 前缀</div>
     </div>
@@ -139,13 +139,13 @@
         <div class="box-title"><span class="dot" style="background:var(--accent)"></span>services</div>
         <div class="item">Issue / 评论 / 流转 / 指派</div>
         <div class="item">字典闭环：myself/project/status/user/field/issuetype/transitions/createmeta</div>
-        <div class="item">创建 Issue 仅留接口</div>
+        <div class="item">创建 Issue 仅 service 接口</div>
       </div>
     </div>
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--purple)"></span>tools 注册模型</div>
-      <div class="item"><span class="mono">ToolDefinition</span>(name / group / requiredCapabilities / requiredProfileFeatures) · <span class="mono">ToolRegistry</span> · <span class="mono">ToolSelectionPolicy</span>(<span class="mono">all | allowlist</span>)</div>
-      <div class="item">首期全量注册；写工具为评论、流转、指派，不加关闭开关；未来切 allowlist 不改 core</div>
+      <div class="item"><span class="mono">ToolDefinition</span>(name / group / inputSchema / requiredCapabilities / requiredProfileFeatures / execute) · <span class="mono">ToolRegistry</span> · <span class="mono">ToolSelectionPolicy</span>(<span class="mono">all | allowlist</span>)</div>
+      <div class="item">首期全量注册；14 工具规范 JSON Schema 随契约；写工具为评论、流转、指派；错误由 execute 统一转为 <span class="mono">ToolResult</span></div>
     </div>
     <div class="note">core 无配置文件、无工作区/分组/会话概念、无 dsh/MCP SDK 依赖；只导出类型、service、tool 定义与 port 接口供壳调用</div>
   </section>
@@ -165,13 +165,13 @@
       <div class="box-title"><span class="dot" style="background:var(--cyan)"></span>transport &amp; session</div>
       <div class="item"><span class="mono">TransportAdapter</span> · <span class="mono">SessionStore</span></div>
       <div class="item">首期 Streamable HTTP（2025-06-18）</div>
-      <div class="item"><span class="mono">Mcp-Session-Id</span> · 协议版本头 · 按会话隔离连接与凭据</div>
+      <div class="item"><span class="mono">Mcp-Session-Id</span> 必下发 · 协议版本头 · 按会话隔离凭据</div>
       <div class="item">stdio 留作后续 adapter</div>
     </div>
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--cyan)"></span>部署与安全</div>
       <div class="item"><span class="mono">host</span> 默认 <span class="mono">127.0.0.1</span>；服务器模式 <span class="mono">0.0.0.0</span> + TLS 反代</div>
-      <div class="item">非回环强制鉴权 + <span class="mono">Origin</span> 校验</div>
+      <div class="item">非回环强制 <span class="mono">Authorization</span> + 条件 <span class="mono">Origin</span>；每请求 <span class="mono">X-Jira-PAT</span> 不存会话，绑定 <span class="mono">baseUrl</span> 防跨实例</div>
       <div class="item"><span class="mono">tools/list</span> / <span class="mono">tools/call</span> 由 core 注册表派生</div>
     </div>
     <div class="box">
@@ -188,8 +188,9 @@
   <div class="box">
     <div class="cfg-head">dsh-jira-panel/ <span class="tag dsh">配置页管理</span></div>
     <span class="pill">connections[]</span><span class="pill">defaultConnection</span>
-    <span class="pill">workspaceBindings</span><span class="pill">panel.defaultWidth</span>
-    <span class="pill">panel.refreshIntervalMs</span><span class="pill">token → credential-ref</span>
+    <span class="pill">deploymentMode?</span><span class="pill">workspaceBindings</span>
+    <span class="pill">panel.defaultWidth</span><span class="pill">panel.refreshIntervalMs</span>
+    <span class="pill">token → credential-ref</span>
   </div>
   <div class="box">
     <div class="cfg-head">@jira-bridge/core <span class="tag core">仅类型</span></div>
@@ -198,8 +199,9 @@
   </div>
   <div class="box">
     <div class="cfg-head">@jira-bridge/mcp-server <span class="tag opt">选装</span></div>
-    <span class="pill">host</span><span class="pill">port</span><span class="pill">auth</span>
-    <span class="pill">connections</span><span class="pill">toolPolicy</span>
+    <span class="pill">host</span><span class="pill">port</span>
+    <span class="pill">auth{type,tokens,allowedOrigins}</span>
+    <span class="pill">connections（回环/服务器地址白名单）</span><span class="pill">session{ttlMs,maxSessions}</span><span class="pill">toolPolicy</span>
   </div>
 </div>
 
@@ -208,17 +210,21 @@
   <div><b>C-01</b>core 零 dsh/agent 依赖，CI 校验依赖方向</div>
   <div><b>C-02</b>core 不含工作区/分组/会话概念</div>
   <div><b>C-03</b>三个 port 全可选，缺失不抛初始化异常</div>
-  <div><b>C-04</b>工具首期全量注册，不设写工具关闭开关</div>
+  <div><b>C-04</b>工具首期全量注册；dsh 注册 core 14 工具进宿主</div>
   <div><b>C-05</b>未绑定工作区不查询、不展示记录</div>
   <div><b>C-06</b>projectKey 与 jql 互斥，经 core 统一转义</div>
   <div><b>C-07</b>自定义字段经 /field 映射，不写死 customfield_*</div>
-  <div><b>C-08</b>写操作先查依赖只读查询</div>
-  <div><b>C-09</b>MCP 非回环监听强制鉴权 + Origin 校验</div>
-  <div><b>C-10</b>配置页与面板绑定入口共用同一读写函数</div>
+  <div><b>C-08</b>候选只读查询由 core 提供；写操作不重复预查（流转仅读一次元数据）</div>
+  <div><b>C-09</b>MCP 非回环强制鉴权 + 条件 Origin 校验</div>
+  <div><b>C-10</b>配置页与面板绑定入口共用读写函数；绑定唯一经 bindings.update 合并</div>
   <div><b>C-11</b>插件 ID / 槽位 key / 快捷键与已装插件隔离</div>
+  <div><b>C-12</b>MCP 服务端鉴权与 Jira PAT 独立；非回环每请求 X-Jira-PAT 不存会话</div>
+  <div><b>C-13</b>服务器模式 connections 仅作地址白名单；PAT 绑定 baseUrl</div>
+  <div><b>C-14</b>面板只读 + 跳转链接，写操作由 AI 经 core 完成</div>
+  <div><b>C-15</b>契约/台账/约束表随包发布，壳 CI 校验仅警告不阻断</div>
 </div>
 
-<footer>基础设计基线 · 详见 jira-bridge/docs/shared/02-decisions.md 与 07-config-and-constraints.md · 不含代码实现与实施计划</footer>
+<footer>权威设计基线 · 详见 docs/shared/02-decisions.md（D-01~D-60）与 07-config-and-constraints.md</footer>
 </div>
 </body>
 </html>

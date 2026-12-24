@@ -1,32 +1,24 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+context: |
+  - 权威决策唯一来源为 docs/shared/02-decisions.md（D-01~D-60，含「状态/替代说明」列）；冲突裁决顺序见 docs/shared/README.md。
+  - 硬约束 C-01~C-15 见 docs/shared/07-config-and-constraints.md；core 对外契约见随 @jira-bridge/core 同版本发布的 core-contract.md（prepack 同时复制 02-decisions.md 与 07-config-and-constraints.md，D-60）。
+  - core 零 dsh/agent 依赖，单向依赖 壳 → core，不出现工作区/分组/会话等壳概念；requestScope 为不透明值。
+  - 首期仅实装 Jira DC v8.21.0 / REST v2；首期工具全集为 14 个，见 core-contract.md 与 D-28；错误由业务层 throw JiraBridgeError、ToolDefinition.execute 返回 ToolResult（D-51）。
+  - 首期版本 0.1.0，首期本地依赖接入；跨仓引用使用 D-xx 锚点，版本以壳 package.json 精确依赖为准（D-60）。
+  - 非回环 MCP 每请求携带 X-Jira-PAT 且不存会话、绑定会话 baseUrl（D-52）；会话 session.ttlMs 默认 1800000、session.maxSessions 默认 100 可配置（D-54）；服务器模式 connections 仅作地址白名单。
+  - Node >= 22、pnpm >= 10。
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
-
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+rules:
+  proposal:
+    - 用 SHALL/MUST 描述可观察行为，不给实现步骤；引用 D-xx 决策编号。
+    - 不硬编码其它仓文档路径；不出现本机绝对路径、过程记录或候选对比。
+  specs:
+    - Scenario 必须使用确定性行为，禁止「拒绝或转义」「不注册或报错」等未裁决二选一措辞。
+    - 每个 Scenario 须含 WHEN 与 THEN，使用 4 个 # 的场景标题。
+    - 新增能力首个 section 为 ## Purpose（50 字符以上）。
+    - 工具名、DTO、错误码、数值上限以随包契约 core-contract.md 为准，不在 spec 中另立定义。
+  design:
+    - 仅写架构与技术取舍，不复制契约表与决策原文；引用 D-xx/C-xx。
+  tasks:
+    - 每条任务须写明可验证的断言，且与 14 工具全集与规范 JSON Schema、错误传播模型、数值上限、错误码及唯一降级行为一致。

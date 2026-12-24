@@ -1,148 +1,57 @@
-# @jira-bridge/core 设计
+# @jira-bridge/core 实现设计
 
-core 是与 agent 无关的 Jira 能力层，不持有配置文件、不依赖任何宿主 SDK，仅依赖 HTTP 客户端与 Node 标准库。对应 D-01~D-03、D-06~D-12、D-15。
+core 是与 agent 无关的 Jira 能力层，不持有配置文件、不依赖任何宿主 SDK，仅依赖 HTTP 客户端与 Node 标准库。对外契约（DTO、Ports、CoreContext、工具 Schema、错误码、数值上限）唯一事实源见 `core-contract.md`，随 `@jira-bridge/core` 同版本发布（D-27、D-60）。对应 D-01~D-03、D-05~D-12、D-26~D-60。
 
 ## 模块划分
 
 | 模块 | 职责 |
 |---|---|
-| `profile/` | `JiraApiProfile` 接口 + `dc-v8.21` 实现；Cloud v3 仅接口与配置位；版本差异归一化 |
-| `ports/` | `CredentialsProvider`、`ConfigStore`、`Logger` 三个可选接口 |
-| `query/` | `JiraQueryScope`、`normalizeScope`、`escapeJqlLiteral`、`searchIssues` |
-| `services/` | Issue 详情、评论读写、流转、指派、字典查询、`createmeta`；写操作接口预留 |
-| `tools/` | `ToolDefinition`、`ToolRegistry`、`ToolSelectionPolicy` |
-| `dto/` | 与版本无关的归一化类型（Issue、Comment、Transition、User、Project、Status、Field 等） |
+| `profile/` | `JiraApiProfile` 接口 + `dc-v8.21` 实现；Cloud v3 仅接口与配置位；版本差异归一化、状态与字段归一化（D-48、D-59） |
+| `ports/` | `CredentialsProvider`、`ConfigStore`、`Logger` 三个可选接口与降级实现 |
+| `query/` | `JiraQueryScope`、`normalizeScope`、`escapeJqlLiteral`、`searchIssues`、查询安全、动态 `fields` 白名单与上限（D-12、D-42、D-56） |
+| `services/` | Issue 详情、评论读写、流转（内部读取一次元数据并本地前置校验，D-50）、指派、字典查询、`createmeta`；`createIssue` 仅 service 声明 |
+| `tools/` | `ToolDefinition`（含规范 JSON Schema）、`ToolRegistry`、`ToolSelectionPolicy`、`TOOL_INPUT_SCHEMAS`，14 个首期工具（D-28、D-51） |
+| `errors/` | `JiraBridgeError`、错误码归一化与 `ToolResult` 构造（D-51） |
+| `dto/` | 与版本无关的归一化类型，详见 `core-contract.md` |
 
-## 版本 Profile 抽象
+## 版本 Profile 与连接上下文
 
-```ts
-interface JiraApiProfile {
-  readonly id: 'dc-v8.21' | (string & {});
-  authHeader(credential: JiraCredential): Record<string, string>;
-  searchIssues(req: NormalizedSearchRequest): Promise<Page<Issue>>;
-  getIssue(key: string): Promise<Issue>;
-  getComments(key: string): Promise<Comment[]>;
-  addComment(key: string, body: string): Promise<Comment>;
-  getTransitions(key: string): Promise<Transition[]>;
-  transition(key: string, transitionId: string): Promise<void>;
-  assign(key: string, user: string): Promise<void>;
-  getProjects(): Promise<Project[]>;
-  getStatuses(projectKey?: string): Promise<Status[]>;
-  searchUsers(query: string): Promise<User[]>;
-  getMyself(): Promise<User>;
-  getFields(): Promise<Field[]>;
-  getIssueTypes(): Promise<IssueType[]>;
-  getCreateMeta(projectKey: string, issueTypeName: string): Promise<CreateMeta>;
-}
-```
+- `JiraApiProfile` 的实例按 `JiraConnectionConfig` 构造，每个方法接收 `CoreContext`，由 core 在调用前按连接优先级解析配置与凭据（D-29、D-30）。
+- `dc-v8.21` 对应 `/rest/api/2`，认证 `Authorization: Bearer <PAT>`，搜索 `POST /rest/api/2/search`（`startAt`/`maxResults`/`total` 精确），富文本为 wiki markup，用户标识为 `name`。
+- 版本差异切面固定五项：认证、搜索/分页、富文本、用户标识、端点路径。Cloud v3 新增时只补 profile 与归一化，上层 service/tool 不变；选择未实装 profile 返回 `capability_unavailable`，不发 HTTP 请求。
+- `requestScope` 为不透明作用域值，core 不解释其语义；MCP 壳按需经 `CoreContext.credential` 传入当次请求凭据，不违反 C-02。
+- `credential.boundBaseUrl` 存在时在每次请求前与选定连接 `baseUrl` 比对，不一致立即抛 `validation`，不发起 HTTP 请求（D-52）。
 
-- `dc-v8.21` 对应 `/rest/api/2`，认证 `Authorization: Bearer <PAT>`（DC 8.14+ 支持 PAT，8.21 可用），搜索 `POST /rest/api/2/search`（`startAt`/`maxResults`/`total`），富文本为 wiki markup/纯文本，用户标识为 `name`。
-- 版本差异切面固定五项：认证、搜索/分页、富文本、用户标识、端点路径。Cloud v3 新增时只补 profile 与归一化，上层 service/tool 不变。
-- 统一错误映射：`unauthorized`、`forbidden`、`not-found`、`validation`、`rate-limited`、`server-error`、`network`，用户文案与 detail 分离。
+## 可选 Port 与降级
 
-## 可选 Port 与降级语义
+- 三个 port 可任意子集注入；全部未注入时构造成功，不抛初始化异常（C-03）。
+- port 或凭据缺失时，core 仍注册全部工具，调用受影响工具由 `execute` 返回 `capability_unavailable` 的 `ToolResult`；其余能力正常执行（D-32、D-51）。
+- `ConfigStore` 仅用于连接发现，不作为工具注册门禁（D-31）；`CoreContext.connection` + `credential` 直连旁路优先于 `CredentialsProvider`（D-33）。
+- 上述降级路径必须有单测覆盖。
 
-```ts
-interface CorePorts {
-  credentials?: CredentialsProvider; // resolve(connectionName) => JiraCredential | undefined
-  config?: ConfigStore;              // getConnection(name) / listConnections()
-  logger?: Logger;                   // debug / info / warn / error
-}
-```
+## 错误传播
 
-- 注入任意子集均可构造 core；未注入项不抛初始化异常。
-- 能力探测：凭据缺失时相关 Jira 调用与工具不注册（或返回 `capability_unavailable` 结构化错误）；logger 缺失时静默跳过日志；config 缺失时由壳直接传入连接配置即可运行。
-- 上述降级路径必须有单测覆盖（D-07）。
+- profile、query 校验与 service 层统一 `throw JiraBridgeError`；未分类异常在抛出前归一化为 `internal`。
+- `ToolDefinition.execute` 是唯一错误捕获边界：捕获异常并返回 `{ ok: false, error: { code, message, detail? } }`；参数 JSON Schema 校验失败同样走 `validation` 的 `ToolResult`。
+- 壳层不识别异常类型，只做包装：dsh 路由映射统一信封，MCP 映射 `isError: true` 文本块（D-49、D-51）。
 
-## 查询范围与安全
+## 查询与依赖闭环
 
-```ts
-type JiraQueryScope = { projectKey?: string; jql?: string }; // 二者互斥
-```
+- `normalizeScope` 保证 `projectKey` 与 `jql` 互斥且必填其一；非法 `projectKey` 固定拒绝并返回 `validation`，不做转义放行（D-12、`jira-query` spec）。
+- `jql` 仅作为 POST body 字段传递，不拼 URL；长度、控制字符、`maxResults`、`startAt` 与超时上限见 `core-contract.md`（D-42）。
+- `fields` 允许集合为固定 11 项内置系统字段 ∪ 当前连接 `/field` 返回字段 ID（按连接缓存字段目录）；越界返回 `validation` 且不发 `POST /search`。`Issue.fields` 以字段 ID 为 key，仅承载非 DTO 固定字段（D-56、D-59）。
+- 搜索超时 = `min(30000, connection.timeoutMs)`，其余请求使用 `connection.timeoutMs`；超时归一化为 `network`（D-56）。
+- 只读依赖闭环由 service 层全量提供：`/myself`、`/project`、`/status`、`/project/{key}/statuses`、`/user/search?username=`、`/field`、`/issuetype`、`/issue/{key}/transitions?expand=transitions.fields`、`/issue/{key}/comment`、`/issue/createmeta?projectKeys=...&issuetypeIds=...&expand=projects.issuetypes.fields`。
+- 写操作所需候选统一由上述只读查询提供，调用方先查后写；评论写不预查、指派仅 `toCurrentUser` 解析 `/myself`、流转在本地校验前读取一次 transitions 元数据（D-39、D-50）。
+- 自定义字段展示经 `/field` 映射，不写死 `customfield_*` ID（C-07）。
 
-- `normalizeScope` 保证 `projectKey` 与 `jql` 互斥；`projectKey` 严格匹配 `^[A-Za-z][A-Za-z0-9_]*$`，按 JQL 双引号字面量转义 `"` 与 `\`。
-- `jql` 仅作为 `POST /rest/api/2/search` body 字段传递，不拼 URL；限制长度、禁控制字符；`fields` 显式白名单，`maxResults` 与超时设上限。
-- 查询结果始终受 Jira 自身权限约束。
-- `searchIssues(scope, options)` 返回归一化 `Page<Issue>`（含 `issues`、`total`、`startAt`、`maxResults`）；DC v2 的 `total` 精确。
+## 工具注册与带字段流转
 
-## 依赖查询闭环
+- `ToolDefinition` 含 `name`/`group`/`description`/`inputSchema`（规范 JSON Schema）/`requiredCapabilities`（仅 `'credentials'`）/`requiredProfileFeatures`/`execute`；策略 `all | allowlist`，首期 `all` 全量注册 14 个工具（D-08、D-28、D-31、D-51）。
+- `jira_get_transitions` 返回 `requiredFields`（仅必填）与 `screenFields`（全部屏幕字段）；`jira_transition_issue` 内部读取一次 `GET /issue/{key}/transitions?expand=transitions.fields` 后做本地 schema 校验：`transitionId` 与 `fields` 字段 ID 必须命中当前流转与 `screenFields`；必填缺失且 `hasDefaultValue !== true` 拦截并返回自描述 `validation`（附必填清单与 schema）；`hasDefaultValue === true` 缺省豁免；类型不符/`allowedValues` 不符/`supported: false` 显式拒绝；本地校验失败不发送 `POST /transitions`。
+- 工具描述给出常见字段值形状示例；常见类型透传、不支持类型显式拒绝；validator 400 归一化为含 Jira 原始明细的 `validation`，本地校验错误不含 Jira 原始明细（D-38、D-50）。
 
-写操作与面板依赖的只读查询全部由 core 提供，不因未暴露为工具而缺失（D-09）：
+## 归一化与打包
 
-- `GET /myself`、`GET /project`、`GET /status`、`GET /project/{key}/statuses`、`GET /user/search?username=`
-- `GET /field`、`GET /issuetype`、`GET /issue/{key}/transitions`、`GET /issue/{key}/comment`
-- `GET /issue/createmeta?projectKeys=...&issuetypeNames=...&expand=projects.issuetypes.fields`
-
-其中 `transitions` 与 `user/search` 暴露为工具供写操作使用；其余作为内部查询按需暴露。自定义字段展示经 `/field` 映射，不写死 `customfield_*` ID。
-
-## 工具注册模型
-
-```ts
-interface ToolDefinition<Args = unknown, Result = unknown> {
-  name: string;
-  group: 'read' | 'write' | 'metadata' | 'panel';
-  description: string;
-  requiredCapabilities: Array<'credentials' | 'config'>;
-  requiredProfileFeatures: string[];
-  inputSchema: JsonSchema;
-  execute(args: Args, ctx: CoreContext): Promise<Result>;
-}
-
-interface ToolSelectionPolicy {
-  mode: 'all' | 'allowlist';
-  enabledTools?: string[];
-}
-```
-
-- 首期 `mode: 'all'` 全量注册（D-08、D-10）；未来切 `allowlist` 仅启用指定工具，不改 core 与注册代码。
-- 首期工具清单：JQL 搜索、Issue 详情、评论读取/添加、流转查询/执行、指派、用户搜索、`createmeta`、项目/状态/字段/问题类型字典；创建 Issue 不注册（保留 service 接口）。
-
-## 接口契约附录
-
-### 统一 DTO 核心字段
-
-| DTO | 字段 |
-|---|---|
-| `Issue` | `key`、`id`、`summary`、`description`、`status`、`issueType`、`priority`、`assignee`、`reporter`、`created`、`updated`、`labels`、`fields`（经 `/field` 映射的自定义字段） |
-| `Comment` | `id`、`author`、`body`、`created`、`updated` |
-| `Transition` | `id`、`name`、`to`（目标状态） |
-| `User` | `id`、`name`（DC 用户标识）、`displayName`、`emailAddress?` |
-| `Project` | `id`、`key`、`name` |
-| `Status` | `id`、`name`、`statusCategory`（`TODO` / `IN_PROGRESS` / `DONE`） |
-| `Field` | `id`、`name`、`custom`、`schemaType?` |
-| `CreateMeta` | `projectKey`、`issueTypeName`、`fields: Array<{ id, name, required, schemaType, allowedValues? }>` |
-| `Page<T>` | `items`、`total`、`startAt`、`maxResults` |
-
-### 统一错误码
-
-| code | 触发条件 |
-|---|---|
-| `unauthorized` | 401，凭据无效或过期 |
-| `forbidden` | 403，权限不足 |
-| `not-found` | 404，Issue/项目/端点不存在 |
-| `validation` | 参数缺失、互斥冲突、非法字符或超上限 |
-| `capability_unavailable` | 所需宿主 port 未注入或 profile 未实装 |
-| `rate-limited` | 429 |
-| `server-error` | 5xx |
-| `network` | 连接失败或超时 |
-
-错误结构 `{ code, message, detail? }`；用户文案与诊断细节分离，不含凭据内容。
-
-### 工具清单与输入契约
-
-| 工具名 | 分组 | 主要输入 | 输出 |
-|---|---|---|---|
-| `jira_search_issues` | read | `scope: JiraQueryScope`、`maxResults?`、`fields?` | `Page<Issue>` |
-| `jira_get_issue` | read | `key: string` | `Issue` |
-| `jira_get_comments` | read | `key: string` | `Comment[]` |
-| `jira_add_comment` | write | `key: string`、`body: string` | `Comment` |
-| `jira_get_transitions` | read | `key: string` | `Transition[]` |
-| `jira_transition_issue` | write | `key: string`、`transitionId: string` | `void` |
-| `jira_assign_issue` | write | `key: string`、`user?: string`、`toCurrentUser?: boolean` | `void` |
-| `jira_search_users` | read | `query: string` | `User[]` |
-| `jira_get_myself` | read | `{}` | `User` |
-| `jira_list_projects` | metadata | `{}` | `Project[]` |
-| `jira_list_statuses` | metadata | `projectKey?: string` | `Status[]` |
-| `jira_list_fields` | metadata | `{}` | `Field[]` |
-| `jira_list_issuetypes` | metadata | `{}` | `Array<{ id, name }>` |
-| `jira_get_createmeta` | metadata | `projectKey: string`、`issueTypeName: string` | `CreateMeta` |
+- 状态、字段、富文本、附件与 DTO 类型规则见 `core-contract.md`（D-41、D-43、D-48、D-58、D-59）；`Attachment.content` 相对路径按连接 `baseUrl` 绝对化。
+- 版本 `0.1.0`；prepack 步骤把 `docs/core-contract.md`、`docs/shared/02-decisions.md`、`docs/shared/07-config-and-constraints.md` 复制到 `packages/core` 包根目录，随 `@jira-bridge/core` 同版本发布（D-27、D-60）。

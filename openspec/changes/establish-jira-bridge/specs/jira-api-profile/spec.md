@@ -7,7 +7,7 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 ## ADDED Requirements
 
 ### Requirement: 版本差异边界
-系统 SHALL 将所有 Jira 版本与部署形态差异收敛在可替换的 API profile 边界之后，使上层查询与工具能力不感知具体版本。
+系统 SHALL 将所有 Jira 版本与部署形态差异收敛在可替换的 API profile 边界之后，使上层查询与工具能力不感知具体版本；profile 实例按连接配置构造并接收 `CoreContext`（D-29、D-48）。
 
 #### Scenario: 切换版本 profile
 - **WHEN** 连接配置指定某个已实装的 API profile
@@ -29,15 +29,46 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 
 #### Scenario: 选择未实装 profile
 - **WHEN** 连接指定未实装的 profile
-- **THEN** 系统返回明确的不可用错误，不向 Jira 发送错误版本的请求
+- **THEN** 系统返回 `capability_unavailable`，不向 Jira 发送任何 HTTP 请求
+
+### Requirement: 状态与字段归一化
+系统 SHALL 将 DC 的 `statusCategory.key` 映射为 `new→TODO`、`indeterminate→IN_PROGRESS`、`done→DONE`，未知或缺失归 `UNKNOWN` 并保留原始 `statusCategoryKey`；`Status.name` MUST 原样透传；状态列表按 `status.id` 去重；`Issue.fields` 按 `Field.schemaType` 归一化（D-48、D-59）。
+
+#### Scenario: 自定义状态名称
+- **WHEN** Jira 返回自定义状态名称「待评审」且其 `statusCategory.key` 为 `indeterminate`
+- **THEN** DTO 保留名称「待评审」并将 `statusCategory` 设为 `IN_PROGRESS`
+
+#### Scenario: 未知状态类别
+- **WHEN** Jira 返回的状态缺少 `statusCategory` 或包含未知 key
+- **THEN** DTO 将 `statusCategory` 设为 `UNKNOWN` 并保留原始 `statusCategoryKey`
+
+#### Scenario: 按问题类型分组的状态列表
+- **WHEN** 从 `/project/{key}/statuses` 获取按 issueType 分组的状态
+- **THEN** 返回按 `status.id` 去重后的扁平 `Status[]`
+
+#### Scenario: 自定义字段按类型归一化
+- **WHEN** `Issue.fields` 中字段的 `Field.schemaType` 为 `number`、`option`、`array` 或 `user`
+- **THEN** 对应值分别归一化为 `number`、`FieldOption`、`string[]` 或 `User`，未识别类型原值透传
+
+#### Scenario: 附件相对地址绝对化
+- **WHEN** Jira 返回的 `Attachment.content` 为相对路径
+- **THEN** DTO 的 `content` 为基于连接 `baseUrl` 解析后的完整绝对 URL
+
+#### Scenario: 评论 DTO 不含附件
+- **WHEN** 归一化 Jira 评论响应
+- **THEN** 返回的 `Comment` 不含 `attachments` 字段
 
 ### Requirement: 错误归一化
-系统 SHALL 将各版本的 HTTP 与网络错误归一化为统一错误类别，并分离用户可读文案与诊断细节。
+系统 SHALL 将各版本的 HTTP 与网络错误归一化为统一错误码，并分离用户可读文案与诊断细节；未分类内部异常归 `internal`（D-49、D-51）。
 
 #### Scenario: 认证失败
-- **WHEN** Jira 返回 401 或 403
-- **THEN** 系统返回对应的归一化未授权/禁止类别，用户文案不含凭据内容
+- **WHEN** Jira 返回 401
+- **THEN** 系统抛出 `JiraBridgeError` 且 `code` 为 `unauthorized`，用户文案不含凭据内容
 
-#### Scenario: 网络异常
-- **WHEN** 目标不可达或请求超时
-- **THEN** 系统返回网络错误类别并附带可诊断细节
+#### Scenario: 权限不足
+- **WHEN** Jira 返回 403
+- **THEN** 系统抛出 `JiraBridgeError` 且 `code` 为 `forbidden`，用户文案不含凭据内容
+
+#### Scenario: 未知内部异常
+- **WHEN** 发生无法归类的内部异常
+- **THEN** 系统返回 `internal` 错误码并附带可诊断细节
