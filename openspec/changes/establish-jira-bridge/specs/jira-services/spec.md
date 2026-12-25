@@ -7,29 +7,45 @@ Exposes the Jira operations and their required read dependencies as version-inde
 ## ADDED Requirements
 
 ### Requirement: 只读查询闭环
-系统 SHALL 提供 Issue 详情、评论读取、可用流转（含 `requiredFields` 与 `screenFields`）、用户搜索、当前用户、项目、状态、字段、问题类型与创建元数据查询，覆盖面板与写操作的全部依赖（D-38、D-39、D-48、D-50）。
+系统 SHALL 提供 Issue 详情（支持可选 `fields` 并集语义；缺省请求 `*navigable` 并返回 11 项基础 + 8 个非空扩展系统字段 + 全部非空自定义字段，过滤 LexoRank，`Issue.fields` 为自描述 `IssueFieldValue`）、评论读取（翻页硬上限 200 条，超限记 `warn`）、可用流转（含 `requiredFields`/`screenFields`）、用户搜索（`maxResults` 默认 20、1~50）、当前用户、项目、状态、字段、问题类型与创建元数据查询。
+
+#### Scenario: 默认查询 Issue 详情含关键自定义字段
+- **WHEN** 调用 `getIssue` 未传 `fields`
+- **THEN** 返回完整 11 项基础字段（含 `description` 与 `attachments`），且 `Issue.fields` 以自描述 `IssueFieldValue` 携带非空自定义字段（过滤 LexoRank）与 8 个非空扩展系统字段（`resolution`/`components`/`fixVersions`/`versions`/`duedate`/`environment`/`parent`/`issuelinks`）
+
+#### Scenario: 显式指定 fields 查询 Issue 详情
+- **WHEN** 调用 `getIssue` 显式传入合法 `fields` 数组
+- **THEN** 系统按 `DETAIL_BASE_11 ∪ fields` 请求 Jira 并返回自描述 `IssueFieldValue`（指定字段为空时亦保留返回）
 
 #### Scenario: 查询可用流转
 - **WHEN** 请求某 Issue 的流转选项
-- **THEN** 系统以 `expand=transitions.fields` 获取并返回一个或多个 `Transition`，每项包含 `requiredFields`（仅必填）与 `screenFields`（全部屏幕字段），字段项含 `id`/`name`/`required`/`schemaType`/`allowedValues?`/`hasDefaultValue?`/`operations?`/`supported`
+- **THEN** 系统以 `expand=transitions.fields` 获取并返回一个或多个 `Transition`，每项包含 `requiredFields`（仅必填）与 `screenFields`（全部屏幕字段），字段项含 `id`/`name`/`required`/`schemaType`/`schemaItems?`/`schemaSystem?`/`allowedValues?`/`hasDefaultValue?`/`operations?`/`supported`
+
+#### Scenario: 查询长评论列表
+- **WHEN** 目标 Issue 的评论总数超过单页大小且超过 200 条硬上限
+- **THEN** Profile 内部翻页拉取最多 200 条按创建时间升序返回，并记录 `warn` 日志
 
 #### Scenario: 查询创建元数据
 - **WHEN** 指定项目 KEY 与 `issueTypeId` 查询创建元数据
 - **THEN** 返回字段清单、`required` 标记与类型信息
 
 ### Requirement: 添加评论
-系统 SHALL 接受纯文本（wiki 兼容子集）评论内容并返回新建评论的归一化结果；core 写操作校验入参格式但不重复发起预查请求（D-39、D-41、D-59）。
+系统 SHALL 接受纯文本（wiki 兼容子集）评论内容并返回新建评论的归一化结果；`body` MUST 为 1~32767 字符且非纯空白字符串；core 写操作校验入参格式但不重复发起预查请求。
 
 #### Scenario: 成功添加评论
-- **WHEN** 对可访问 Issue 提交纯文本评论内容
+- **WHEN** 对可访问 Issue 提交合法纯文本评论内容
 - **THEN** 评论创建成功并返回归一化 `Comment`（含 `bodyFormat: 'wiki'` 且不含 `attachments` 字段）
+
+#### Scenario: 评论为空白或超长
+- **WHEN** 提交纯空白或超过 32767 字符的 `body`
+- **THEN** 系统返回 `validation` 且不发送 Jira 请求
 
 #### Scenario: Issue 不存在或无权访问
 - **WHEN** 对不存在或无权限 Issue 提交评论
 - **THEN** 返回 `not-found` 或 `forbidden`，不产生写操作
 
 ### Requirement: 带必填字段的状态流转
-系统 SHALL 仅接受来自当前可用流转列表的流转标识；`jira_transition_issue` 提交前内部发起一次 `GET /issue/{key}/transitions?expand=transitions.fields` 取得元数据，并对 `transitionId`、`fields` 是否命中 `screenFields`、必填缺失（`hasDefaultValue !== true` 时）、类型与 `allowedValues` 做本地 schema 校验，校验失败不发送 `POST /issue/{key}/transitions`；`hasDefaultValue === true` 缺省未传时豁免本地必填拦截；常见类型透传、不支持类型显式拒绝；工作流 validator 返回 400 时归一化为含原始明细的 `validation`（D-38、D-50）。
+系统 SHALL 仅接受当前可用流转标识；`jira_transition_issue` 提交前内部读一次 `GET /issue/{key}/transitions?expand=transitions.fields` 做本地 schema 校验（含 `transitionId`、`screenFields`、必填缺失及 `hasDefaultValue` 豁免、类型与 `allowedValues` 兼容比对），失败不发送 `POST /transitions`；`supported: true` 覆盖 `string`/`number`/`option`/`array`/`date`/`datetime`/`user`/`resolution`/`priority`/`version`/`component`，未列类型显式拒绝；validator 400 归一化为含原始明细的 `validation`。
 
 #### Scenario: 有效流转含必填字段
 - **WHEN** 提交当前 Issue 可用流转标识及满足 `requiredFields` 的 `fields`
@@ -64,7 +80,7 @@ Exposes the Jira operations and their required read dependencies as version-inde
 - **THEN** 系统返回 `validation` 并附 Jira 原始错误明细
 
 ### Requirement: 指派
-系统 SHALL 要求 `user` 与 `toCurrentUser` 互斥且必填其一；DC 下 `user` 取 `User.name`（非 `id`），`toCurrentUser=true` 时 core 先解析 `/myself` 的 `name`；`user/search` 查询长度下限 2 字符、最多返回 50 条（D-40、D-42）。
+系统 SHALL 要求 `user`（非空且非纯空白）与 `toCurrentUser` 互斥且必填其一；DC 下 `user` 取 `User.name`（非 `id`），`toCurrentUser=true` 时 core 先解析 `/myself` 的 `name`；首期不支持取消指派（Unassign）；`user/search` 查询长度下限 2 字符、`maxResults` 默认 20 且最多返回 50 条。
 
 #### Scenario: 指派给指定用户
 - **WHEN** 通过用户搜索取得目标 `User.name` 并提交指派
@@ -74,12 +90,12 @@ Exposes the Jira operations and their required read dependencies as version-inde
 - **WHEN** 提交 `toCurrentUser: true`
 - **THEN** 系统先解析当前用户 `name` 再执行指派
 
-#### Scenario: 指派参数互斥冲突
-- **WHEN** 同时提供 `user` 与 `toCurrentUser`，或两者均未提供
+#### Scenario: 指派参数互斥冲突或纯空白
+- **WHEN** 同时提供 `user` 与 `toCurrentUser`、两者均未提供或 `user` 为纯空白
 - **THEN** 系统返回 `validation` 且不发送 Jira 请求
 
 ### Requirement: 创建 Issue 预留
-系统 SHALL 仅在 service 层声明 `createIssue` 接口，Profile 与工具均不设该方法；调用该 service 接口返回 `capability_unavailable`（D-11、D-42）。
+系统 SHALL 仅在 service 层声明 `createIssue` 接口，Profile 与工具均不设该方法；调用该 service 接口返回 `capability_unavailable`。
 
 #### Scenario: 调用预留创建接口
 - **WHEN** 直接调用 service 层 `createIssue`

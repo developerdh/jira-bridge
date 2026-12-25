@@ -1,20 +1,20 @@
 # 环境前置与联调
 
-本文件描述本仓的开发、验证与跨仓联调方式，非规划基线；权威决策见 `docs/shared/02-decisions.md`。
+本文件描述本仓的开发、验证与跨仓联调方式，非规划基线；对外契约见 `docs/core-contract.md`，硬约束见 `docs/shared/07-config-and-constraints.md`，能力规格见 `openspec/`。
 
 ## 环境前置
 
-- Node.js 与包管理器：Node >= 22、pnpm >= 10（D-42）；具体以各包 `package.json` 的 `engines` 与 `packageManager` 为准。
+- Node.js 与包管理器：Node >= 22、pnpm >= 10；具体以各包 `package.json` 的 `engines` 与 `packageManager` 为准。
 - Jira 验证环境：Jira Data Center v8.21.0 实例及具备相应项目权限的 PAT（Bearer 认证）。无实例时仅能运行契约测试与模拟 fixture，不承担端到端验证。
 - 无 Cloud 验证要求：Cloud v3 首期仅保留接口与配置位。
 
 ## 包关系与本地联调
 
-- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，初始版本均为 `0.1.0`（D-60）；core 不依赖 MCP，两包均不依赖任何 agent 壳。
+- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，初始版本均为 `0.1.0`；core 不依赖 MCP，两包均不依赖任何 agent 壳。
 - 发布顺序：先 core，再 mcp-server；下游壳按 `@jira-bridge/core` 的具体版本依赖（`package.json` 精确版本，首期本地依赖接入，私有 registry 发布渠道待定）。
 - 本地联调：下游 `dsh-jira-panel` 通过包管理器 link 指向本仓 core 的构建产物；core 变更后重新构建，下游再刷新依赖与类型。
-- 随包文件：prepack 将 `docs/core-contract.md`、`docs/shared/02-decisions.md`、`docs/shared/07-config-and-constraints.md` 复制到 `packages/core` 包根目录并随包同版本发布（D-27、D-60）。
-- 跨仓设计引用以 `D-xx` 为锚点，版本以壳 `package.json` 精确依赖的 `@jira-bridge/core` 版本为准；壳对契约版本与 `D-xx` 锚点的 CI 校验均只输出警告（exit 0），不使构建失败；依赖方向检查为硬约束（C-01、C-15）。
+- 随包文件：prepack 将 `docs/core-contract.md` 与 `docs/shared/07-config-and-constraints.md` 两份规范文件复制到 `packages/core` 包根目录并随包同版本发布（C-15）。
+- 跨仓版本以壳 `package.json` 精确依赖的 `@jira-bridge/core` 版本为准；壳对依赖版本与随包两份规范文件的 CI 校验均只输出警告（exit 0），不使构建失败；依赖方向检查为硬约束（C-01、C-15）。
 
 ## 验证入口
 

@@ -4,17 +4,17 @@
 
 ## 目录
 
-- `docs/shared/`：**跨仓权威设计基线**（定位、决策台账 D-01~D-60、总体架构、配置归属与硬约束、架构图）
+- `docs/shared/`：**跨仓权威设计基线**（定位、总体架构、配置归属与 `C-01`~`C-15` 硬约束、架构图）
 - `docs/core-contract.md`：随 `@jira-bridge/core` 同版本发布的对外契约（DTO、Ports、CoreContext、公开类型、错误模型、14 工具规范 JSON Schema、错误码、数值上限）
 - `docs/core-design.md`、`docs/mcp-design.md`：本仓实现设计
 - `docs/environment.md`：环境前置、验证入口、跨仓依赖与联调方式（Node >= 22、pnpm >= 10）
 - `docs/reference-facts.md`：Jira API 与 MCP 规范事实
-- `openspec/`：能力契约与任务清单（未归档在 `openspec/changes/`，已归档在 `openspec/specs/`）
+- `openspec/`：能力规格与任务清单（未归档在 `openspec/changes/`，已归档在 `openspec/specs/`）
 - `AGENTS.md`：项目规则与跨仓引用约定
 
 ## 入口
 
-- 规划基线：`docs/shared/README.md`、`docs/shared/02-decisions.md`
+- 权威基线与契约：`docs/shared/README.md`、`docs/core-contract.md`、`docs/shared/07-config-and-constraints.md`
 - 开发起点：`docs/environment.md`；当前变更与任务清单由 `openspec list` 查询
 
-下游壳仓 `dsh-jira-panel` 以 `D-xx` 引用本仓契约（版本以其 `package.json` 精确依赖的 `@jira-bridge/core` 为准，D-60），随包核对契约文件、决策台账与约束表，不复制正文。
+下游壳仓 `dsh-jira-panel` 以其 `package.json` 精确依赖的 `@jira-bridge/core` 版本为锚点，随包核对 `core-contract.md` 与 `07-config-and-constraints.md` 两份规范文件，不复制正文（C-15）。

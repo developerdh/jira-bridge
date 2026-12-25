@@ -6,14 +6,14 @@ Jira 访问能力需要同时支撑 dsh 面板与选装 MCP 入口，且必须�
 
 ## What Changes
 
-- 建立 `@jira-bridge/core`（初始版本 `0.1.0`，D-60）：零 dsh/agent 依赖，单向被壳依赖（D-01、D-06）。
-- 建立 `JiraApiProfile` 抽象与 `dc-v8.21` 实装；Cloud v3 仅预留接口与配置位（D-02、D-03、D-48）。
-- 定义 `JiraConnectionConfig`、`JiraCredential`（含 `boundBaseUrl`）、`CoreContext`、公开类型与三个全可选异步 port；错误由业务层 throw `JiraBridgeError`、工具执行器返回 `ToolResult`；port 或凭据缺失时工具仍注册，调用返回 `capability_unavailable`（D-29、D-31~D-33、D-51、D-52）。
-- 建立 `JiraQueryScope` 归一化与 JQL 安全规则，非法 `projectKey` 固定拒绝；`fields` 动态白名单、默认 11 项系统字段与搜索超时关系见契约（D-12、D-42、D-56）。
-- 建立只读查询闭环与写操作服务：评论、带必填字段的完整状态流转（内部读一次元数据做本地校验，`hasDefaultValue` 豁免、`screenFields` 限定）、指派；创建 Issue 仅 service 声明（D-09~D-11、D-38~D-40、D-42、D-50、D-59）。
-- 建立 `ToolDefinition`/`ToolRegistry`/`ToolSelectionPolicy` 与 14 工具规范 JSON Schema，首期 14 工具全量注册、预留 allowlist（D-08、D-28、D-30、D-51）。
-- 建立选装 `@jira-bridge/mcp-server`：Streamable HTTP、强制会话下发、两层独立鉴权、每请求 `X-Jira-PAT` 不存会话、会话凭据绑定 `baseUrl`、可选配置 `session.ttlMs`/`session.maxSessions`、条件 Origin 校验、可配 host 支持服务器部署（D-13~D-15、D-34~D-37、D-49、D-52~D-54）。
-- core 对外契约、决策台账与约束表经 prepack 随 `@jira-bridge/core` 同版本发布；壳 CI 校验仅警告（D-26、D-27、D-60）。
+- `@jira-bridge/core`（初始版本 `0.1.0`）SHALL 保持零 dsh/agent 依赖并仅被壳单向依赖（C-01）。
+- 系统 SHALL 提供 `JiraApiProfile` 抽象与 `dc-v8.21` 实装，强制 `redirect: 'manual'` 并将 3xx/非 JSON SSO 响应归一化；Cloud v3 仅预留接口与配置位，首期 MUST NOT 实装未验证请求逻辑。
+- core SHALL 定义 `JiraConnectionConfig`、`JiraCredential`（含 `boundBaseUrl`）、`CoreContext`、公开类型与三个全可选异步 port；业务/校验层抛出 `JiraBridgeError`、工具执行器返回 `ToolResult`；port 或凭据缺失时工具仍注册，调用 MUST 返回 `capability_unavailable`。
+- core SHALL 提供 `JiraQueryScope` 归一化与 JQL 安全规则，非法 `projectKey` MUST 固定拒绝；`fields` 动态白名单采用并集语义并以规范化 `baseUrl` 缓存（TTL 15 分钟 + 并发单飞，不因单个非法字段击穿），列表默认 9 项轻量字段（不拉 `description`/`attachment`）、默认 `maxResults` 30 且 `Page<T>` 含 `hasMore`。
+- core SHALL 提供只读查询闭环与写操作服务：`getIssue` 支持可选 `fields`，默认返回 11 项详情基础字段 + 8 个非空扩展系统字段 + 全部非空自定义字段（过滤 LexoRank），`Issue.fields` 为自描述 `IssueFieldValue`；`searchUsers` 支持 `maxResults`（默认 20，1~50），`getComments` 内部翻页上限 200 条，`addComment` 限 1~32767 字符且非纯空白，带必填字段的完整状态流转含 `schemaItems`/扩展支持类型清单与本地前置校验，`assignIssue` 首期不支持取消指派；创建 Issue 仅 service 声明。
+- core SHALL 提供 `ToolDefinition`/`ToolRegistry`/`ToolSelectionPolicy` 与 14 工具规范 JSON Schema，首期 14 工具全量注册、预留 allowlist。
+- 选装 `@jira-bridge/mcp-server` SHALL 提供 Streamable HTTP、强制会话下发、两层独立鉴权（`auth.tokens` 常量时间比对）、非回环 `initialize`/`tools/call` 强制 `X-Jira-PAT`（`DELETE`/`tools/list`/`notifications/initialized`/`ping` 豁免）且不存会话、`tools/call` 同步注入 `session.connectionName` 与 `boundBaseUrl`、可选配置 `session.ttlMs`/`session.maxSessions`、条件 Origin 校验（403）与 CORS 预检、请求体上限（1 MiB/413）与协议容错。
+- core 对外契约（`docs/core-contract.md`）与硬约束表（`docs/shared/07-config-and-constraints.md`）MUST 经 prepack 随 `@jira-bridge/core` 同版本发布；壳 CI 契约校验仅警告不阻断（C-15）。
 
 ## Capabilities
 
@@ -34,5 +34,5 @@ None.
 ## Impact
 
 - 新增 `packages/core`、`packages/mcp-server` 两个独立包；MCP 选装，core 不依赖 MCP。
-- 依赖 `@jira-bridge/core` 的下游壳（含 `dsh-jira-panel`）以 `D-xx` 引用、以壳 `package.json` 精确依赖版本核对随包契约、决策台账与约束表（D-60）。
+- 依赖 `@jira-bridge/core` 的下游壳（含 `dsh-jira-panel`）以壳 `package.json` 精确依赖版本对齐，并核对随包两份规范文件（`core-contract.md` 与 `07-config-and-constraints.md`，C-15）。
 - 不引入 Atlassian MCP 或任何中间层代理。

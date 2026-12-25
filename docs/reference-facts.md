@@ -1,6 +1,6 @@
 # 事实基线
 
-本文件只记录已核实的外部 API 与协议规范事实，不含设计取舍。决策见 `shared/02-decisions.md`。
+本文件只记录已核实的外部 API 与协议规范事实，不含设计取舍。对外契约见 `core-contract.md`，能力行为以 `openspec/` 规格为准。
 
 ## Jira Data Center v8.21.0 / REST v2
 

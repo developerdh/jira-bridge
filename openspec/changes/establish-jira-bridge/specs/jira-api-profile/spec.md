@@ -7,7 +7,7 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 ## ADDED Requirements
 
 ### Requirement: 版本差异边界
-系统 SHALL 将所有 Jira 版本与部署形态差异收敛在可替换的 API profile 边界之后，使上层查询与工具能力不感知具体版本；profile 实例按连接配置构造并接收 `CoreContext`（D-29、D-48）。
+系统 SHALL 将所有 Jira 版本与部署形态差异收敛在可替换的 API profile 边界之后，使上层查询与工具能力不感知具体版本；profile 实例按连接配置构造并接收 `CoreContext`。
 
 #### Scenario: 切换版本 profile
 - **WHEN** 连接配置指定某个已实装的 API profile
@@ -32,7 +32,7 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 - **THEN** 系统返回 `capability_unavailable`，不向 Jira 发送任何 HTTP 请求
 
 ### Requirement: 状态与字段归一化
-系统 SHALL 将 DC 的 `statusCategory.key` 映射为 `new→TODO`、`indeterminate→IN_PROGRESS`、`done→DONE`，未知或缺失归 `UNKNOWN` 并保留原始 `statusCategoryKey`；`Status.name` MUST 原样透传；状态列表按 `status.id` 去重；`Issue.fields` 按 `Field.schemaType` 归一化（D-48、D-59）。
+系统 SHALL 将 DC 的 `statusCategory.key` 映射为 `new→TODO`、`indeterminate→IN_PROGRESS`、`done→DONE`，未知或缺失归 `UNKNOWN` 并保留原始 `statusCategoryKey`；`Status.name` MUST 原样透传；状态列表按 `status.id` 去重；`Issue.fields` 按 `Field.schemaType` 归一化。
 
 #### Scenario: 自定义状态名称
 - **WHEN** Jira 返回自定义状态名称「待评审」且其 `statusCategory.key` 为 `indeterminate`
@@ -58,8 +58,8 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 - **WHEN** 归一化 Jira 评论响应
 - **THEN** 返回的 `Comment` 不含 `attachments` 字段
 
-### Requirement: 错误归一化
-系统 SHALL 将各版本的 HTTP 与网络错误归一化为统一错误码，并分离用户可读文案与诊断细节；未分类内部异常归 `internal`（D-49、D-51）。
+### Requirement: 错误归一化与重定向防护
+系统 SHALL 将各版本的 HTTP 与网络错误归一化为统一错误码，并分离用户可读文案与诊断细节；HTTP 客户端 MUST 使用 `redirect: 'manual'` 禁止自动跨源重定向以防 PAT 泄露，3xx 跳转与非 JSON（如 HTML SSO 登录页）响应 MUST 归一化为 `unauthorized` 或带诊断细节的 `server-error`/`network` 而非 `internal`；未分类内部异常归 `internal`。
 
 #### Scenario: 认证失败
 - **WHEN** Jira 返回 401
@@ -68,6 +68,10 @@ Provides a version-independent boundary for Jira REST API access, so capabilitie
 #### Scenario: 权限不足
 - **WHEN** Jira 返回 403
 - **THEN** 系统抛出 `JiraBridgeError` 且 `code` 为 `forbidden`，用户文案不含凭据内容
+
+#### Scenario: SSO 重定向或登录页响应
+- **WHEN** Jira 返回 3xx 重定向或非 JSON 的 `text/html` 登录页
+- **THEN** HTTP 客户端不自动跟随跳转，系统抛出 `unauthorized`（或带诊断信息的 `server-error`/`network`），不泄露 PAT 且不落入 `internal`
 
 #### Scenario: 未知内部异常
 - **WHEN** 发生无法归类的内部异常

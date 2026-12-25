@@ -1,6 +1,6 @@
 # @jira-bridge/core 对外契约
 
-本文件是 `@jira-bridge/core` 的对外契约唯一事实源，经 prepack 复制随包同版本发布（D-27、D-60）。权威决策见包内 `02-decisions.md`，硬约束见包内 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）。对应 D-12、D-26~D-60。
+本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。
 
 ## 连接与执行上下文
 
@@ -28,9 +28,9 @@ interface CoreContext {
 }
 ```
 
-- 连接选择优先级：工具参数 `connection` > `CoreContext.connectionName` > 壳默认连接（D-30）。
-- `CoreContext.connection` 与 `CoreContext.credential` 构成直连旁路，优先级高于 `CredentialsProvider`，且不依赖凭据 port（D-33）。
-- 跨实例防复用（D-52）：`credential.boundBaseUrl` 存在时，core 在发送任何 Jira HTTP 请求前校验其与选定连接 `baseUrl`（按构造规则去尾斜杠后）精确相等；不一致返回 `validation` 且不发请求。
+- 连接选择优先级：工具参数 `connection` > `CoreContext.connectionName` > 壳默认连接。
+- `CoreContext.connection` 与 `CoreContext.credential` 构成直连旁路，优先级高于 `CredentialsProvider`，且不依赖凭据 port。
+- 跨实例防复用：`credential.boundBaseUrl` 存在时，core 在发送任何 Jira HTTP 请求前校验其与选定连接 `baseUrl`（按构造规则去尾斜杠后）精确相等；不一致返回 `validation` 且不发请求。
 
 ## 可选 Port 与降级
 
@@ -60,8 +60,8 @@ interface CorePorts {
 ```
 
 - 三个 port 可任意子集注入；全部未注入时构造成功，不抛初始化异常（C-03）。
-- port 或凭据缺失时，core 仍注册全部工具；调用受影响工具返回 `capability_unavailable` 结构化错误，其余能力照常执行（D-32）。
-- `ConfigStore` 仅用于连接发现，不作为工具注册门禁；`ToolDefinition.requiredCapabilities` 仅含 `'credentials'`（D-31）。
+- port 或凭据缺失时，core 仍注册全部工具；调用受影响工具返回 `capability_unavailable` 结构化错误，其余能力照常执行。
+- `ConfigStore` 仅用于连接发现，不作为工具注册门禁；`ToolDefinition.requiredCapabilities` 仅含 `'credentials'`。
 - `logger` 未注入时静默跳过日志输出。
 
 ## 公开类型与工厂
@@ -96,9 +96,9 @@ interface JsonSchema {            // JSON Schema 最小子集（内部类型约�
 
 interface NormalizedSearchRequest {
   jql: string;                   // normalizeScope 生成的最终 JQL（projectKey 转为 project = "KEY"），已校验
-  fields?: string[];             // 已校验字段 ID；缺省由默认系统字段清单解析
+  fields?: string[];             // 已校验的显式附加字段 ID；底层发送给 Jira 始终与 9 项列表基础字段取并集
   startAt: number;               // 默认 0
-  maxResults: number;            // 默认 50，上限 100
+  maxResults: number;            // 默认 30，上限 100
 }
 
 interface ToolDefinition {
@@ -134,8 +134,8 @@ function createJiraCore(options?: CoreOptions): JiraCore;
 ```
 
 - `JiraBridgeError`：profile、query 校验与 service 层统一 `throw JiraBridgeError`；未知异常在抛出前归一化为 `internal`。
-- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`（D-51）。
-- 壳只做包装：dsh 路由映射为统一信封；MCP 映射 `ok:false` 为 `isError: true` 的 text content block（含 `code`/`message`/`detail?`），`void` 结果映射为空文本 content block（D-49、D-51）。
+- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。
+- 壳只做包装：dsh 路由映射为统一信封；MCP 映射 `ok:false` 为 `isError: true` 的 text content block（含 `code`/`message`/`detail?`），`void` 结果映射为空文本 content block。
 - core 导出 `TOOL_INPUT_SCHEMAS: Record<string, JsonSchema>`，内容与下文 14 个工具的规范 Schema 一致，供两壳直接复用。
 
 ## Version Profile
@@ -145,7 +145,7 @@ interface JiraApiProfile {
   readonly id: 'dc-v8.21' | (string & {});
   authHeader(credential: JiraCredential): Record<string, string>;
   searchIssues(req: NormalizedSearchRequest, ctx: CoreContext): Promise<Page<Issue>>;
-  getIssue(key: string, ctx: CoreContext): Promise<Issue>;
+  getIssue(key: string, fields: string[] | undefined, ctx: CoreContext): Promise<Issue>;
   getComments(key: string, ctx: CoreContext): Promise<Comment[]>;
   addComment(key: string, body: string, ctx: CoreContext): Promise<Comment>;
   getTransitions(key: string, ctx: CoreContext): Promise<Transition[]>;
@@ -153,7 +153,7 @@ interface JiraApiProfile {
   assign(key: string, user: string, ctx: CoreContext): Promise<void>;
   getProjects(ctx: CoreContext): Promise<Project[]>;
   getStatuses(projectKey: string | undefined, ctx: CoreContext): Promise<Status[]>;
-  searchUsers(query: string, ctx: CoreContext): Promise<User[]>;
+  searchUsers(query: string, maxResults: number | undefined, ctx: CoreContext): Promise<User[]>;
   getMyself(ctx: CoreContext): Promise<User>;
   getFields(ctx: CoreContext): Promise<Field[]>;
   getIssueTypes(ctx: CoreContext): Promise<IssueType[]>;
@@ -162,6 +162,7 @@ interface JiraApiProfile {
 ```
 
 - `dc-v8.21` 使用 `/rest/api/2`、`Authorization: Bearer <PAT>`、`POST /search`（`startAt`/`maxResults`/`total` 精确）。
+- HTTP 客户端强制 `redirect: 'manual'`，禁止自动跨源重定向以防 PAT 泄露；遇到 3xx 跳转或非 JSON（如 `text/html` SSO 登录页）响应时，分别归一化为 `unauthorized`（跳转登录页/HTML 登录页）或带诊断细节的 `server-error`/`network`，不落入 `internal`。
 - Cloud v3 仅预留接口与配置位，首期不实装请求逻辑；选择未实装 profile 时返回 `capability_unavailable`，不发送 HTTP 请求。
 - 版本差异切面固定五项：认证、搜索/分页、富文本、用户标识、端点路径。
 
@@ -169,12 +170,13 @@ interface JiraApiProfile {
 
 | DTO | 字段与类型 |
 |---|---|
-| `Issue` | `key: string`、`id: string`、`summary: string`、`description: string`、`descriptionFormat?: 'plain' \| 'wiki' \| 'adf'`、`status: Status`、`issueType: IssueType`、`priority?: Priority`、`assignee?: User`、`reporter?: User`、`created: string`、`updated: string`、`labels: string[]`、`fields: Record<string, unknown>`、`attachments: Attachment[]` |
-| `Comment` | `id: string`、`author?: User`、`body: string`、`bodyFormat?: 'plain' \| 'wiki' \| 'adf'`、`created: string`、`updated: string`（不含 `attachments`，D-59） |
+| `IssueFieldValue` | `id: string`、`name: string`（来自 `/field` 字典可读名）、`custom: boolean`、`schemaType?: string`、`value: unknown`（按 `schemaType` 归一化） |
+| `Issue` | `key: string`、`id: string`、`summary: string`、`description?: string`（`getIssue` 必返；`searchIssues` 仅显式请求时返回）、`descriptionFormat?: 'plain' \| 'wiki' \| 'adf'`、`status: Status`、`issueType: IssueType`、`priority?: Priority`、`assignee?: User`、`reporter?: User`、`created: string`、`updated: string`、`labels: string[]`、`fields: Record<string, IssueFieldValue>`、`attachments?: Attachment[]`（`getIssue` 必返；`searchIssues` 仅显式请求时返回） |
+| `Comment` | `id: string`、`author?: User`、`body: string`、`bodyFormat?: 'plain' \| 'wiki' \| 'adf'`、`created: string`、`updated: string`（不含 `attachments`） |
 | `Attachment` | `id: string`、`filename: string`、`size: number`、`mimeType: string`、`created: string`、`content: string`（完整绝对 URL） |
 | `Priority` | `id: string`、`name: string` |
 | `FieldOption` | `id?: string`、`value: string` |
-| `FieldMeta` | `id: string`、`name: string`、`required: boolean`、`schemaType: string`、`allowedValues?: FieldOption[]`、`hasDefaultValue?: boolean`、`operations?: string[]`、`supported: boolean` |
+| `FieldMeta` | `id: string`、`name: string`、`required: boolean`、`schemaType: string`、`schemaItems?: string`、`schemaSystem?: string`、`allowedValues?: FieldOption[]`、`hasDefaultValue?: boolean`、`operations?: string[]`、`supported: boolean` |
 | `Transition` | `id: string`、`name: string`、`to: Status`、`hasScreen: boolean`、`requiredFields: FieldMeta[]`（仅 `required === true`）、`screenFields: FieldMeta[]`（`transitions.fields` 返回的全部屏幕字段） |
 | `User` | `id: string`、`name: string`（DC 用户标识）、`displayName: string`、`emailAddress?: string` |
 | `Project` | `id: string`、`key: string`、`name: string` |
@@ -182,25 +184,28 @@ interface JiraApiProfile {
 | `Field` | `id: string`、`name: string`、`custom: boolean`、`schemaType?: string` |
 | `IssueType` | `id: string`、`name: string` |
 | `CreateMeta` | `projectKey: string`、`issueTypeId: string`、`fields: FieldMeta[]` |
-| `Page<T>` | `items: T[]`、`total: number`、`startAt: number`、`maxResults: number` |
+| `Page<T>` | `items: T[]`、`total: number`、`startAt: number`、`maxResults: number`、`hasMore: boolean`（`startAt + items.length < total`） |
 
-归一化规则（D-41、D-43、D-48、D-58、D-59）：
+归一化规则：
 - `statusCategory.key`：`new→TODO`、`indeterminate→IN_PROGRESS`、`done→DONE`，未知或缺失归 `UNKNOWN` 并保留原始 `statusCategoryKey`；`Status.name` 原样透传。
 - `getStatuses` 按 `status.id` 去重归并；`getCreateMeta` 以 `issueTypeId` 定位；`FieldMeta.operations` 原样透传。
-- `Issue.fields` 以字段 ID 为 key，仅承载调用方显式 `fields` 请求且不属于顶层 DTO 固定字段的值；按 `Field.schemaType` 归一化：
+- `Issue.fields` 以字段 ID 为 key、值为自描述 `IssueFieldValue`，仅承载非顶层固定字段（不重复 11 项顶层字段）；按 `Field.schemaType` 与常见 DC 类型归一化：
 
-| `schemaType` | 归一化结果 |
+| `schemaType` / DC 类型 | 归一化结果 |
 |---|---|
 | `string` / `text` / `url` / `date` / `datetime` | `string`（原始文本/ISO 字符串） |
 | `number` | `number` |
 | `option` | `FieldOption \| null` |
-| `array` | `string[]`（元素取名称/值文本） |
+| `resolution` / `priority` / `version` / `component` | `{ id?: string, name: string } \| null`（数组场景为 `string[]` 取名称） |
+| `array` | `string[]`（元素取名称/值文本；DC Agile `Sprint` 字符串解析提取 `{ id?, name, state? }` 或名称列表） |
 | `user` | `User` |
+| `parent` | `{ key: string, summary: string, status?: Status }` |
+| `issuelinks` | `Array<{ type: string, direction: 'inward' \| 'outward', key: string, summary: string, status?: Status }>` |
 | 其它未识别类型 | 原值透传 |
 
-- 富文本字段 DC 归一化为 `wiki` 并保留原始文本；MCP 返回原始文本供 AI 消费，不做渲染（D-41、D-58）。
-- `attachments` 仅含元数据与完整 `content` URL，不代理下载、不内联加载；`content` 若为相对路径由 profile 基于连接 `baseUrl` 归一化为绝对 URL（D-43、D-58）。
-- `Transition.requiredFields` 仅含 `required === true` 的字段；`Transition.screenFields` 含全部屏幕字段元数据；`jira_transition_issue` 的 `fields` 字段 ID 必须命中 `screenFields`，否则返回 `validation`（D-50）。
+- 富文本字段 DC 归一化为 `wiki` 并保留原始文本；MCP 返回原始文本供 AI 消费，不做渲染。
+- `attachments` 仅含元数据与完整 `content` URL，不代理下载、不内联加载；`content` 若为相对路径由 profile 基于连接 `baseUrl` 归一化为绝对 URL。
+- `Transition.requiredFields` 仅含 `required === true` 的字段；`Transition.screenFields` 含全部屏幕字段元数据；`jira_transition_issue` 的 `fields` 字段 ID 必须命中 `screenFields`，否则返回 `validation`。
 
 ## 查询范围与安全
 
@@ -208,15 +213,19 @@ interface JiraApiProfile {
 type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填其一
 ```
 
-- `normalizeScope` 保证 `projectKey` 与 `jql` 互斥且至少一个；非法 `projectKey`（不匹配 `^[A-Za-z][A-Za-z0-9_]*$`，含引号、反斜杠、空格等）**固定拒绝**并返回 `validation`，不做转义放行（D-12、`jira-query` spec）。
+- `normalizeScope` 保证 `projectKey` 与 `jql` 互斥且至少一个；非法 `projectKey`（不匹配 `^[A-Za-z][A-Za-z0-9_]*$`，含引号、反斜杠、空格等）**固定拒绝**并返回 `validation`，不做转义放行（详见 `jira-query` spec）。
 - `jql` 仅作为 `POST /rest/api/2/search` body 字段传递，不拼 URL；≤ 4096 字符、禁控制字符。
-- `fields` 元素为字段 ID；允许集合 = 固定 11 项内置系统字段 ID（`summary`、`description`、`status`、`issuetype`、`priority`、`assignee`、`reporter`、`labels`、`created`、`updated`、`attachment`）∪ 当前连接 `GET /field` 返回的字段 ID 集合（core 按连接缓存字段目录，未命中先查 `/field`）；集合外 ID 返回 `validation` 且不发送 `POST /search`。`fields` 缺省使用上述 11 项；`Issue.fields` 未传 `fields` 时为 `{}`（D-56）。
-- `maxResults` 默认 50、最大 100；`startAt` 默认 0；搜索请求生效超时 = `min(30000, connection.timeoutMs)`；其余 Jira 请求使用 `connection.timeoutMs`；超时统一归一化为 `network`（D-42、D-56）。
+- `fields` 元素为字段 ID，统一采用**并集语义**；允许集合 = 固定 11 项详情基础字段 ID（`summary`、`description`、`status`、`issuetype`、`priority`、`assignee`、`reporter`、`labels`、`created`、`updated`、`attachment`）∪ 当前连接 `GET /field` 返回的字段 ID 集合。core 以规范化 `baseUrl` 为缓存键缓存字段目录（默认 TTL 15 分钟，支持并发单飞 in-flight dedup）；仅在无缓存或缓存过期时请求 `GET /field`，不因单个非法字段名击穿缓存；显式调用 `listFields` 时同步刷新缓存。集合外 ID 返回 `validation` 且不发送 Jira 请求。
+- **列表 vs 详情默认字段拆分**：
+  - `searchIssues` 未传 `fields` 时仅请求 9 项列表基础字段（`summary`、`status`、`issuetype`、`priority`、`assignee`、`reporter`、`labels`、`created`、`updated`，不拉 `description`/`attachment`），`Issue.fields` 为 `{}`；显式传 `fields` 时请求 `LIST_BASE_9 ∪ fields`（仅显式包含 `description`/`attachment` 时才返回对应顶层属性）。
+  - `getIssue` 未传 `fields` 时请求 `*navigable`（确保含 11 项详情基础字段），在归一化层剔除 11 项顶层字段、空值（`null`/`undefined`/空串/`[]`）及纯内部排序码（如 LexoRank `com.pyxis.greenhopper.jira:gh-lexo-rank`），保留全部非空自定义字段（不设字段数硬截断）与 8 个非空扩展系统字段（`resolution`、`components`、`fixVersions`、`versions`、`duedate`、`environment`、`parent`、`issuelinks`）至 `Issue.fields`；显式传 `fields` 时请求 `DETAIL_BASE_11 ∪ fields`（空值亦保留返回）。
+- `getComments` 保持返回 `Comment[]`，Profile 内部支持翻页并设硬上限 200 条（超限截断并记 `warn`）。
+- `maxResults` 默认 30、最大 100；`startAt` 默认 0；`Page.hasMore = startAt + items.length < total`；搜索请求生效超时 = `min(30000, connection.timeoutMs)`；其余 Jira 请求使用 `connection.timeoutMs`；超时统一归一化为 `network`。
 - core 不改写用户 JQL 排序；查询结果始终受 Jira 自身权限约束。
 
 ## 错误码
 
-结构 `{ code, message, detail? }`；用户文案与诊断细节分离，不含凭据内容；`X-Jira-PAT` 与 token 不进入日志、错误 `message`/`detail`（D-52）。
+结构 `{ code, message, detail? }`；用户文案与诊断细节分离，不含凭据内容；`X-Jira-PAT` 与 token 不进入日志、错误 `message`/`detail`。
 
 | code | 触发条件 |
 |---|---|
@@ -232,18 +241,18 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 
 ## 工具清单（首期唯一全集，14 个）
 
-所有工具统一支持可选 `connection?: string`（`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`，D-28、D-30）；`ToolDefinition.inputSchema` 与下文规范 JSON Schema 完全一致。
+所有工具统一支持可选 `connection?: string`（`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`）；`ToolDefinition.inputSchema` 与下文规范 JSON Schema 完全一致。
 
 | 工具名 | 分组 | 输入 | 输出 |
 |---|---|---|---|
-| `jira_search_issues` | read | `scope: JiraQueryScope`、`maxResults?`（默认 50，1~100）、`startAt?`（默认 0）、`fields?`（字段 ID 数组，动态白名单）、`connection?` | `Page<Issue>` |
-| `jira_get_issue` | read | `key: string`、`connection?` | `Issue` |
+| `jira_search_issues` | read | `scope: JiraQueryScope`、`maxResults?`（默认 30，1~100）、`startAt?`（默认 0）、`fields?`（字段 ID 数组，动态白名单并集）、`connection?` | `Page<Issue>`（含 `hasMore`） |
+| `jira_get_issue` | read | `key: string`、`fields?`（字段 ID 数组，动态白名单并集；缺省返回 11 项基础 + 8 项非空扩展系统字段 + 全部非空自定义字段）、`connection?` | `Issue` |
 | `jira_get_comments` | read | `key: string`、`connection?` | `Comment[]` |
-| `jira_add_comment` | write | `key: string`、`body: string`（纯文本，wiki 兼容子集）、`connection?` | `Comment` |
+| `jira_add_comment` | write | `key: string`、`body: string`（纯文本，wiki 兼容子集，1~32767 字符且非纯空白）、`connection?` | `Comment` |
 | `jira_get_transitions` | read | `key: string`、`connection?` | `Transition[]`（含 `requiredFields` 与 `screenFields`） |
 | `jira_transition_issue` | write | `key: string`、`transitionId: string`、`fields?: Record<string, unknown>`、`connection?` | `void` |
-| `jira_assign_issue` | write | `key: string`、`user?: string`、`toCurrentUser?: true`（二者互斥必填其一；DC `user` 取 `User.name`）、`connection?` | `void` |
-| `jira_search_users` | read | `query: string`（≥2 字符）、`maxResults?`（1~50）、`connection?` | `User[]` |
+| `jira_assign_issue` | write | `key: string`、`user?: string`、`toCurrentUser?: true`（二者互斥必填其一；DC `user` 取 `User.name` 且非纯空白；首期不支持取消指派）、`connection?` | `void` |
+| `jira_search_users` | read | `query: string`（≥2 字符）、`maxResults?`（默认 20，1~50）、`connection?` | `User[]` |
 | `jira_get_myself` | read | `connection?` | `User` |
 | `jira_list_projects` | metadata | `connection?` | `Project[]` |
 | `jira_list_statuses` | metadata | `projectKey?: string`、`connection?` | `Status[]` |
@@ -266,7 +275,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
         { "type": "object", "additionalProperties": false, "required": ["jql"],
           "properties": { "jql": { "type": "string", "minLength": 1, "maxLength": 4096 } } }
       ] },
-      "maxResults": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 },
+      "maxResults": { "type": "integer", "minimum": 1, "maximum": 100, "default": 30 },
       "startAt": { "type": "integer", "minimum": 0, "default": 0 },
       "fields": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
@@ -276,6 +285,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
     "type": "object", "additionalProperties": false, "required": ["key"],
     "properties": {
       "key": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*-[0-9]+$" },
+      "fields": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   },
@@ -290,7 +300,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
     "type": "object", "additionalProperties": false, "required": ["key", "body"],
     "properties": {
       "key": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*-[0-9]+$" },
-      "body": { "type": "string", "minLength": 1 },
+      "body": { "type": "string", "minLength": 1, "maxLength": 32767 },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   },
@@ -327,7 +337,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
     "type": "object", "additionalProperties": false, "required": ["query"],
     "properties": {
       "query": { "type": "string", "minLength": 2 },
-      "maxResults": { "type": "integer", "minimum": 1, "maximum": 50 },
+      "maxResults": { "type": "integer", "minimum": 1, "maximum": 50, "default": 20 },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   },
@@ -365,17 +375,18 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 }
 ```
 
-### 带必填字段流转契约（D-38、D-50）
+### 带必填字段流转契约
 
-- `jira_get_transitions` 使用 `GET /issue/{key}/transitions?expand=transitions.fields`，返回 `Transition[]`，每项含 `requiredFields`（仅必填）与 `screenFields`（全部屏幕字段），字段项形状为 `FieldMeta`。
+- `jira_get_transitions` 使用 `GET /issue/{key}/transitions?expand=transitions.fields`，返回 `Transition[]`，每项含 `requiredFields`（仅必填）与 `screenFields`（全部屏幕字段），字段项形状为 `FieldMeta`（含 `schemaItems?`、`schemaSystem?`）。
+- `supported: true` 的 `schemaType` 首期清单为：`string`、`number`、`option`、`array`（元素 `schemaItems` 属 `string`/`option`/`user`/`version`/`component`）、`date`、`datetime`、`user`、`resolution`、`priority`、`version`、`component`；其余未列类型标记 `supported: false` 并显式拒绝。
 - `jira_transition_issue` 先在内部发起一次 `GET /issue/{key}/transitions?expand=transitions.fields` 取得当前可用流转与字段元数据，再做本地前置校验：
   - `transitionId` 不在当前可用流转列表 → `validation`，不发送 `POST /transitions`。
   - `fields` 中字段 ID 未出现在目标流转的 `screenFields` → `validation`，不发送 `POST /transitions`。
   - 必填字段（`requiredFields`）缺失且 `hasDefaultValue !== true` → 返回自描述 `validation` 错误（附必填字段清单与 schema），不发送 `POST /transitions`；`hasDefaultValue === true` 的字段缺省未传时豁免本地必填拦截，由 Jira 填充默认值，显式传入时仍按类型与 `allowedValues` 校验。
-  - 类型不符、值不在 `allowedValues`、`supported: false` 的字段类型 → `validation`，不发送 `POST /transitions`。
-  - 常见类型（`string`/`number`/`option`/`array`/`date`/`user`）透传；工具描述给出常见字段值形状示例。
+  - 类型不符、值不在 `allowedValues`、`supported: false` 的字段类型 → `validation`，不发送 `POST /transitions`。`allowedValues` 校验兼容对象形态（按 `id`、`value` 或 `name` 匹配 `FieldOption.id`/`FieldOption.value`）与裸字符串值。
+  - 支持类型透传；工具描述给出常见字段值形状示例（含 `resolution`/`priority`/`option`/`user`/`array`）。
 - 本地校验通过后发送 `POST /issue/{key}/transitions`；工作流 validator 触发的 Jira 400 归一化为 `validation` 错误并附 Jira 原始明细（本地校验错误不含 Jira 原始明细）。
 
-### 创建 Issue 预留（D-42）
+### 创建 Issue 预留
 
 仅 service 层声明 `createIssue` 接口，Profile 与工具均不设方法；直接调用该 service 接口返回 `capability_unavailable`。

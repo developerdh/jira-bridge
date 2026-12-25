@@ -13,7 +13,7 @@
 
 - 仓库边界：`jira-bridge/` 与 `dsh-jira-panel/` 是两个独立 git 仓。
 - 包边界：`jira-bridge/` 内部的 core 与 mcp-server 是两个独立包，MCP 选装，core 不依赖 MCP。
-- 依赖方向严格 `壳 → core`；core 零 dsh/agent 依赖，不感知工作区/分组/会话（D-05、D-06、C-01、C-02）。
+- 依赖方向严格 `壳 → core`；core 零 dsh/agent 依赖，不感知工作区/分组/会话（C-01、C-02）。
 - 未来扩展其它 agent 插件时，新增独立壳仓依赖 `@jira-bridge/core` 即可，core 不动。
 
 ## 范围
@@ -29,4 +29,4 @@
 - 首期不实现创建 Issue、面板写操作入口、富文本编辑框、Agile Board/Sprint 视图、附件代理/上传/下载。
 - 不引入 Atlassian MCP 或任何中间层代理。
 
-参见 `02-decisions.md` 获取完整决策台账。
+对外契约见 `docs/core-contract.md`，硬约束见 `07-config-and-constraints.md`，能力行为以各仓 `openspec/` 规格为准。

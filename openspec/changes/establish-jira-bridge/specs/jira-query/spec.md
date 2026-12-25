@@ -7,7 +7,7 @@ Defines safe query scope handling, dynamic field whitelisting, and issue search 
 ## ADDED Requirements
 
 ### Requirement: 查询范围互斥
-系统 SHALL 要求项目 KEY 与 JQL 二选一；二者同时提供或均缺失时 MUST 返回 `validation` 且不发送 Jira 请求（D-12）。
+系统 SHALL 要求项目 KEY 与 JQL 二选一；二者同时提供或均缺失时 MUST 返回 `validation` 且不发送 Jira 请求。
 
 #### Scenario: 同时提供两种范围
 - **WHEN** 传入项目 KEY 与 JQL
@@ -18,7 +18,7 @@ Defines safe query scope handling, dynamic field whitelisting, and issue search 
 - **THEN** 系统返回 `validation` 且不发送 Jira 请求
 
 ### Requirement: 非法项目 KEY 固定拒绝
-系统 SHALL 仅接受匹配 `^[A-Za-z][A-Za-z0-9_]*$` 的项目 KEY；不匹配时 MUST 返回 `validation`，不得通过转义放行（D-12、`jira-query` spec）。
+系统 SHALL 仅接受匹配 `^[A-Za-z][A-Za-z0-9_]*$` 的项目 KEY；不匹配时 MUST 返回 `validation`，不得通过转义放行。
 
 #### Scenario: 合法项目 KEY
 - **WHEN** 传入形如 `PROJ` 的项目 KEY
@@ -29,7 +29,7 @@ Defines safe query scope handling, dynamic field whitelisting, and issue search 
 - **THEN** 系统返回 `validation` 且不发送 Jira 请求
 
 ### Requirement: JQL 传输与请求边界
-系统 SHALL 通过 POST 请求体传递 JQL，不得拼接到 URL；JQL ≤ 4096 字符、禁控制字符；`maxResults` 默认 50、最大 100，`startAt` 默认 0；搜索请求生效超时 = `min(30000, connection.timeoutMs)`，超时归一化为 `network`（D-42、D-56）。
+系统 SHALL 通过 POST 请求体传递 JQL，不得拼接到 URL；JQL ≤ 4096 字符、禁控制字符；`maxResults` 默认 30、最大 100，`startAt` 默认 0；搜索请求生效超时 = `min(30000, connection.timeoutMs)`，超时归一化为 `network`。
 
 #### Scenario: 含特殊字符的 JQL
 - **WHEN** 传入含引号、括号或逻辑关键字且在长度上限内的 JQL
@@ -44,22 +44,26 @@ Defines safe query scope handling, dynamic field whitelisting, and issue search 
 - **THEN** 搜索请求生效超时为 `connection.timeoutMs`；连接 `timeoutMs` 大于 30000 时生效超时为 30000
 
 ### Requirement: 动态字段白名单与默认字段
-系统 SHALL 将 `fields` 元素限定为字段 ID；允许集合 = 固定 11 项内置系统字段 ID（`summary`、`description`、`status`、`issuetype`、`priority`、`assignee`、`reporter`、`labels`、`created`、`updated`、`attachment`）∪ 当前连接 `GET /field` 返回的字段 ID 集合（core 按连接缓存，未命中先查 `/field`）；集合外 ID MUST 返回 `validation` 且不发送 `POST /search`；`fields` 缺省使用上述 11 项；`Issue.fields` 以字段 ID 为 key 仅承载显式请求且非顶层 DTO 固定字段的值（D-56）。
+系统 SHALL 将 `fields` 元素限定为字段 ID 并采用并集语义；允许集合 = 固定 11 项详情基础字段 ID ∪ 当前连接 `GET /field` 字段 ID（按规范化 `baseUrl` 缓存、TTL 15 分钟 + 单飞，不因单个非法字段击穿，`listFields` 刷新）；集合外 ID MUST 返回 `validation` 且不发 `POST /search`。`searchIssues` 缺省仅请求 9 项列表基础字段（不含 `description`/`attachment`），显式传 `fields` 时合并 9 项基础字段，`Issue.fields` 返回自描述 `IssueFieldValue`。
 
 #### Scenario: 自定义字段在白名单内
 - **WHEN** `fields` 传入当前连接 `/field` 返回的自定义字段 ID
-- **THEN** 查询正常执行且结果中 `Issue.fields` 以该字段 ID 为 key 返回归一化值
+- **THEN** 系统按 `LIST_BASE_9 ∪ fields` 请求 Jira，`Issue` 列表顶层属性齐全且 `Issue.fields` 以该字段 ID 为 key 返回自描述 `IssueFieldValue`
 
-#### Scenario: 字段不在白名单
-- **WHEN** `fields` 传入既不在 11 项内置字段也未由当前连接 `/field` 返回的字段 ID
-- **THEN** 系统返回 `validation` 且不发送 `POST /search`
+#### Scenario: 字段不在白名单且缓存有效
+- **WHEN** 字段目录缓存有效且 `fields` 传入不在白名单中的非法字段 ID
+- **THEN** 系统直接返回 `validation`，既不发送 `POST /search` 也不因该非法字段重新请求 `GET /field`
 
-#### Scenario: 未传 fields
+#### Scenario: 缓存过期或显式刷新
+- **WHEN** 字段目录缓存超过 TTL 或调用方显式执行 `listFields`
+- **THEN** 系统重新拉取 `GET /field` 并更新该 `baseUrl` 的缓存目录
+
+#### Scenario: 未传 fields 的轻量列表查询
 - **WHEN** 调用搜索未传 `fields`
-- **THEN** 系统按 11 项内置系统字段请求 Jira，`Issue` 顶层 DTO 属性齐全且 `Issue.fields` 为空对象
+- **THEN** 系统仅按 9 项列表基础字段请求 Jira（不拉 `description` 与 `attachment`），`Issue.fields` 为空对象
 
 ### Requirement: Issue 搜索归一化
-系统 SHALL 按查询范围返回 `Page<Issue>`（含 `items`、`total`、`startAt`、`maxResults`），结果始终受 Jira 自身权限约束；core 不改写用户 JQL 排序（D-42、D-48）。
+系统 SHALL 按查询范围返回 `Page<Issue>`（含 `items`、`total`、`startAt`、`maxResults`、`hasMore`），结果始终受 Jira 自身权限约束；core 不改写用户 JQL 排序。
 
 #### Scenario: 正常搜索
 - **WHEN** 以有效范围执行搜索
