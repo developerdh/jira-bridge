@@ -1,0 +1,77 @@
+name: Bug 反馈
+description: 报告缺陷（@jira-bridge/core 接口/归一化异常、@jira-bridge/mcp-server 协议/鉴权问题等）
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全漏洞请勿在此提交，见 [SECURITY.md](../blob/main/SECURITY.md)。
+        如问题仅涉及 dsh 侧边栏面板或工作区绑定，请在 `developerdh/dsh-jira-panel` 仓库提交 Issue。
+
+  - type: dropdown
+    id: package
+    attributes:
+      label: 受影响的包
+      multiple: true
+      options:
+        - "@jira-bridge/core"
+        - "@jira-bridge/mcp-server"
+    validations:
+      required: true
+
+  - type: input
+    id: pkg-version
+    attributes:
+      label: 包版本
+      placeholder: 0.1.0
+    validations:
+      required: true
+
+  - type: input
+    id: node-version
+    attributes:
+      label: Node.js 版本
+      placeholder: v22.14.0
+    validations:
+      required: true
+
+  - type: input
+    id: jira-version
+    attributes:
+      label: Jira 版本
+      placeholder: Jira Data Center 8.21.0（涉及真实实例交互时请填）
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 实际发生了什么，期望是什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / 最小代码
+      placeholder: |
+        1. 调用 core.searchIssues / 发送 MCP 请求
+        2. ……
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 错误输出
+      description: 请勿粘贴 Jira PAT、MCP Bearer Token 或内网真实地址。
+      render: shell
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 确认
+      options:
+        - label: 我已搜索过现有 Issue，没有重复
+          required: true
+        - label: 我已移除日志中的 PAT / Token / 内网地址等敏感信息
+          required: true

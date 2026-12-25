@@ -1,20 +1,113 @@
 # jira-bridge
 
-面向 Jira Data Center（REST API v2）的能力层，提供 JQL 搜索、Issue 详情与评论、带必填字段校验的状态流转、指派，以及用户/项目/状态/字段/问题类型/创建元数据只读查询。`@jira-bridge/core` 统一提供 14 个工具与稳定对外契约，选装 `@jira-bridge/mcp-server` 提供 Streamable HTTP MCP 入口；dsh 插件与 MCP 共用同一核心，内置 PAT 鉴权、多连接与凭据地址隔离。
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-## 目录
+面向 Jira Data Center（REST API v2）的 Agent 无关能力层，包含核心库 `@jira-bridge/core` 与选装 Streamable HTTP 服务 `@jira-bridge/mcp-server`。统一提供 14 个结构化 Jira 工具与稳定对外契约，内置 PAT 鉴权、多连接与 `boundBaseUrl` 凭据地址隔离，供 [`dsh-jira-panel`](https://github.com/developerdh/dsh-jira-panel) 等插件壳或任意 MCP 客户端共用。
 
-- `docs/shared/`：**跨仓权威设计基线**（定位、总体架构、配置归属与 `C-01`~`C-15` 硬约束、架构图）
-- `docs/core-contract.md`：随 `@jira-bridge/core` 同版本发布的对外契约（DTO、Ports、CoreContext、公开类型、错误模型、14 工具规范 JSON Schema、错误码、数值上限）
-- `docs/core-design.md`、`docs/mcp-design.md`：本仓实现设计
-- `docs/environment.md`：环境前置、验证入口、跨仓依赖与联调方式（Node >= 22、pnpm >= 10）
-- `docs/reference-facts.md`：Jira API 与 MCP 规范事实
-- `openspec/`：能力规格与任务清单（未归档在 `openspec/changes/`，已归档在 `openspec/specs/`）
-- `AGENTS.md`：项目规则与跨仓引用约定
+> Agent-independent Jira Data Center (REST API v2) capability layer: `@jira-bridge/core` (14 typed tools, PAT auth, multi-connection & credential isolation) and optional `@jira-bridge/mcp-server` (Streamable HTTP MCP endpoint).
 
-## 入口
+## 包含的包
 
-- 权威基线与契约：`docs/shared/README.md`、`docs/core-contract.md`、`docs/shared/07-config-and-constraints.md`
-- 开发起点：`docs/environment.md`；当前变更与任务清单由 `openspec list` 查询
+| 包名 | 说明 | 文档 |
+|---|---|---|
+| `@jira-bridge/core` | 零运行期外部依赖的核心库：Jira REST API v2 客户端、DTO 归一化、14 个工具与规范 JSON Schema、可选 Port 注入 | [packages/core/README.md](./packages/core/README.md) |
+| `@jira-bridge/mcp-server` | 选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），提供强制会话管理、两层鉴权（`Authorization` + `X-Jira-PAT`）与 CORS 白名单 | [packages/mcp-server/README.md](./packages/mcp-server/README.md) |
 
-下游壳仓 `dsh-jira-panel` 以其 `package.json` 精确依赖的 `@jira-bridge/core` 版本为锚点，随包核对 `core-contract.md` 与 `07-config-and-constraints.md` 两份规范文件，不复制正文（C-15）。
+## 核心能力（14 个工具）
+
+- **只读查询（`read`）**：`jira_search_issues`、`jira_get_issue`、`jira_get_comments`、`jira_get_transitions`
+- **受控写入（`write`）**：`jira_add_comment`、`jira_transition_issue`（内置必填字段本地校验与 `hasDefaultValue` 豁免）、`jira_assign_issue`
+- **元数据查询（`metadata`）**：`jira_search_users`、`jira_get_myself`、`jira_list_projects`、`jira_list_statuses`、`jira_list_fields`、`jira_list_issuetypes`、`jira_get_createmeta`
+
+完整入参 JSON Schema、DTO 定义、错误码与数值上限见 [docs/core-contract.md](./docs/core-contract.md)。
+
+## 快速上手
+
+前置要求：Node.js ≥ 22.0.0、pnpm ≥ 10.0.0、Jira Data Center（已针对 v8.21.0 REST API v2 验证）及 PAT。
+
+### 使用 `@jira-bridge/core`
+
+```ts
+import { createJiraCore } from '@jira-bridge/core';
+
+const core = createJiraCore();
+const page = await core.searchIssues(
+  { scope: { projectKey: 'DEMO' }, maxResults: 30 },
+  {
+    connection: {
+      name: 'default',
+      baseUrl: 'https://jira.example.com',
+      timeoutMs: 30000,
+    },
+    credential: {
+      type: 'pat',
+      token: process.env.JIRA_PAT!,
+      boundBaseUrl: 'https://jira.example.com',
+    },
+  },
+);
+```
+
+更多 Port 注入（`CredentialsProvider` / `ConfigStore` / `Logger`）与工具注册用法见 [packages/core/README.md](./packages/core/README.md)。
+
+### 启动 `@jira-bridge/mcp-server`
+
+```ts
+import { createStreamableHttpServer } from '@jira-bridge/mcp-server';
+
+const server = createStreamableHttpServer({
+  host: '127.0.0.1',
+  port: 3000,
+  connections: [
+    {
+      name: 'default',
+      baseUrl: 'https://jira.example.com',
+      pat: process.env.JIRA_PAT,
+    },
+  ],
+});
+
+await server.start();
+```
+
+非回环服务器模式（`host: '0.0.0.0'`）强制要求传输层 `Authorization: Bearer <token>` 与每请求业务层 `X-Jira-PAT`，详细配置与请求头规范见 [packages/mcp-server/README.md](./packages/mcp-server/README.md) 与 [docs/mcp-design.md](./docs/mcp-design.md)。
+
+## 本地开发
+
+```sh
+pnpm install
+pnpm verify:all   # 执行全仓 typecheck、build、check:boundary、test
+```
+
+单独校验核心包：
+
+```sh
+pnpm verify:core
+```
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/core-contract.md](./docs/core-contract.md) | `@jira-bridge/core` 对外契约（DTO、Ports、14 工具规范 Schema、错误码），随包同版本发布 |
+| [docs/shared/README.md](./docs/shared/README.md) | 跨仓权威设计基线与架构总览 |
+| [docs/shared/07-config-and-constraints.md](./docs/shared/07-config-and-constraints.md) | 跨仓配置归属与 `C-01`~`C-15` 硬约束 |
+| [docs/core-design.md](./docs/core-design.md) | `@jira-bridge/core` 内部实现设计 |
+| [docs/mcp-design.md](./docs/mcp-design.md) | `@jira-bridge/mcp-server` 传输层、会话与两层鉴权设计 |
+| [docs/environment.md](./docs/environment.md) | 环境前置、跨仓联调与验证入口 |
+| [CHANGELOG.md](./CHANGELOG.md) | 版本更新日志 |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | 贡献指南、边界约束与发版顺序 |
+| [SECURITY.md](./SECURITY.md) | 安全策略与漏洞私密报告方式 |
+
+## 参与贡献
+
+欢迎在 GitHub 仓库提交 Issue 与 PR，贡献规范见 [CONTRIBUTING.md](./CONTRIBUTING.md)。安全漏洞请按 [SECURITY.md](./SECURITY.md) 私密报告，不要创建公开 Issue。
+
+## 商标声明
+
+- **Jira®** 是 Atlassian Pty Ltd 的注册商标。
+- 本项目为独立的第三方开源项目，与 Atlassian 无任何隶属、赞助或背书关系；文中提及 Jira 仅用于说明兼容性与集成目标。
+
+## License
+
+[MIT](./LICENSE)

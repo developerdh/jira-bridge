@@ -2,6 +2,27 @@
   "name": "@jira-bridge/mcp-server",
   "version": "0.1.0",
   "description": "Optional Streamable HTTP MCP server for @jira-bridge/core",
+  "license": "MIT",
+  "author": "developerdh <xiaod_cy@126.com>",
+  "keywords": [
+    "jira",
+    "jira-data-center",
+    "mcp",
+    "mcp-server",
+    "streamable-http"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/developerdh/jira-bridge.git",
+    "directory": "packages/mcp-server"
+  },
+  "homepage": "https://github.com/developerdh/jira-bridge",
+  "bugs": {
+    "url": "https://github.com/developerdh/jira-bridge/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
@@ -15,7 +36,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
