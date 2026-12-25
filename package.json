@@ -1,0 +1,23 @@
+{
+  "name": "jira-bridge-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.4.1",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "check:boundary": "node scripts/check-boundary.mjs",
+    "verify:core": "pnpm --filter @jira-bridge/core typecheck && pnpm --filter @jira-bridge/core build && pnpm check:boundary && pnpm --filter @jira-bridge/core test",
+    "verify:all": "pnpm typecheck && pnpm build && pnpm check:boundary && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

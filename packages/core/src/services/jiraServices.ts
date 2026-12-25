@@ -1,0 +1,374 @@
+import type {
+  AssignIssueInput,
+  Comment,
+  CoreContext,
+  CoreOptions,
+  CreateIssueInput,
+  CreateMeta,
+  Field,
+  Issue,
+  IssueType,
+  Page,
+  Project,
+  SearchIssuesInput,
+  Status,
+  Transition,
+  User,
+} from '../dto/types.js';
+import { JiraBridgeError } from '../errors/index.js';
+import { resolveExecutionContext } from '../ports/index.js';
+import { createDcV821Profile, type InternalDcV821Profile } from '../profile/dcV821Profile.js';
+import { toPublicField, type FieldCatalogEntry } from '../profile/normalizers.js';
+import { FieldCatalogCache, validateExplicitFields } from '../query/fieldCache.js';
+import { assertValidIssueKey, assertValidProjectKey, normalizeScope } from '../query/scope.js';
+import { validateTransitionLocally } from './transitionValidator.js';
+
+export const DEFAULT_SEARCH_MAX_RESULTS = 30;
+export const MAX_SEARCH_RESULTS = 100;
+export const DEFAULT_USER_SEARCH_MAX_RESULTS = 20;
+export const MAX_USER_SEARCH_RESULTS = 50;
+export const MIN_USER_SEARCH_QUERY_LEN = 2;
+export const MAX_COMMENT_LENGTH = 32767;
+
+export interface JiraServiceLayer {
+  searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>>;
+  getIssue(key: string, fields?: string[], ctx?: CoreContext, connection?: string): Promise<Issue>;
+  getComments(key: string, ctx?: CoreContext, connection?: string): Promise<Comment[]>;
+  addComment(key: string, body: string, ctx?: CoreContext, connection?: string): Promise<Comment>;
+  getTransitions(key: string, ctx?: CoreContext, connection?: string): Promise<Transition[]>;
+  transitionIssue(
+    key: string,
+    transitionId: string,
+    fields?: Record<string, unknown>,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<void>;
+  assignIssue(
+    key: string,
+    input: AssignIssueInput,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<void>;
+  searchUsers(
+    query: string,
+    maxResults?: number,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<User[]>;
+  getMyself(ctx?: CoreContext, connection?: string): Promise<User>;
+  listProjects(ctx?: CoreContext, connection?: string): Promise<Project[]>;
+  listStatuses(projectKey?: string, ctx?: CoreContext, connection?: string): Promise<Status[]>;
+  listFields(ctx?: CoreContext, connection?: string): Promise<Field[]>;
+  listIssueTypes(ctx?: CoreContext, connection?: string): Promise<IssueType[]>;
+  getCreateMeta(
+    projectKey: string,
+    issueTypeId: string,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<CreateMeta>;
+  createIssue(input: CreateIssueInput, ctx?: CoreContext): Promise<Issue>;
+}
+
+export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer {
+  const fieldCache = new FieldCatalogCache({
+    ttlMs: options.fieldCacheTtlMs,
+    now: options.now,
+  });
+
+  async function createProfileForCall(
+    ctx?: CoreContext,
+    toolConnectionName?: string,
+    fieldCatalog?: Map<string, FieldCatalogEntry>,
+  ): Promise<{
+    profile: InternalDcV821Profile;
+    baseUrl: string;
+    effectiveCtx: CoreContext;
+  }> {
+    const resolved = await resolveExecutionContext(options, ctx, toolConnectionName);
+    const effectiveCtx: CoreContext = {
+      ...ctx,
+      connection: resolved.connection,
+      credential: resolved.credential,
+    };
+    const profile = createDcV821Profile({
+      connection: resolved.connection,
+      credential: resolved.credential,
+      logger: resolved.logger,
+      fetchImpl: options.fetch,
+      fieldCatalog,
+    });
+    return { profile, baseUrl: resolved.connection.baseUrl, effectiveCtx };
+  }
+
+  async function loadFieldCatalog(
+    ctx?: CoreContext,
+    toolConnectionName?: string,
+  ): Promise<{
+    entries: FieldCatalogEntry[];
+    byId: Map<string, FieldCatalogEntry>;
+    baseUrl: string;
+    effectiveCtx: CoreContext;
+  }> {
+    const { profile, baseUrl, effectiveCtx } = await createProfileForCall(ctx, toolConnectionName);
+    const { entries, byId } = await fieldCache.getOrFetch(baseUrl, () =>
+      profile.getFieldCatalog(effectiveCtx),
+    );
+    return { entries, byId, baseUrl, effectiveCtx };
+  }
+
+  return {
+    async searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>> {
+      if (!input || typeof input !== 'object') {
+        throw new JiraBridgeError('validation', 'searchIssues input is required');
+      }
+
+      const normalized = normalizeScope(input.scope);
+
+      const startAt = input.startAt ?? 0;
+      if (!Number.isInteger(startAt) || startAt < 0) {
+        throw new JiraBridgeError('validation', 'startAt must be a non-negative integer');
+      }
+
+      const maxResults = input.maxResults ?? DEFAULT_SEARCH_MAX_RESULTS;
+      if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_SEARCH_RESULTS) {
+        throw new JiraBridgeError(
+          'validation',
+          `maxResults must be an integer between 1 and ${MAX_SEARCH_RESULTS}`,
+        );
+      }
+
+      let validatedFields: string[] | undefined;
+      let catalogById: Map<string, FieldCatalogEntry> | undefined;
+
+      if (input.fields !== undefined) {
+        const loaded = await loadFieldCatalog(ctx, input.connection);
+        catalogById = loaded.byId;
+        validatedFields = validateExplicitFields(input.fields, catalogById);
+      }
+
+      const { profile, effectiveCtx } = await createProfileForCall(
+        ctx,
+        input.connection,
+        catalogById,
+      );
+
+      return profile.searchIssues(
+        {
+          jql: normalized.jql,
+          ...(validatedFields !== undefined ? { fields: validatedFields } : {}),
+          startAt,
+          maxResults,
+        },
+        effectiveCtx,
+      );
+    },
+
+    async getIssue(
+      key: string,
+      fields?: string[],
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Issue> {
+      assertValidIssueKey(key);
+
+      const loaded = await loadFieldCatalog(ctx, connection);
+      let validatedFields: string[] | undefined;
+      if (fields !== undefined) {
+        validatedFields = validateExplicitFields(fields, loaded.byId);
+      }
+
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection, loaded.byId);
+      return profile.getIssue(key, validatedFields, effectiveCtx);
+    },
+
+    async getComments(key: string, ctx?: CoreContext, connection?: string): Promise<Comment[]> {
+      assertValidIssueKey(key);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getComments(key, effectiveCtx);
+    },
+
+    async addComment(
+      key: string,
+      body: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Comment> {
+      assertValidIssueKey(key);
+      if (
+        typeof body !== 'string' ||
+        body.length < 1 ||
+        body.length > MAX_COMMENT_LENGTH ||
+        body.trim().length === 0
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          `Comment body must be 1..${MAX_COMMENT_LENGTH} characters and not whitespace-only`,
+        );
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.addComment(key, body, effectiveCtx);
+    },
+
+    async getTransitions(
+      key: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Transition[]> {
+      assertValidIssueKey(key);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getTransitions(key, effectiveCtx);
+    },
+
+    async transitionIssue(
+      key: string,
+      transitionId: string,
+      fields?: Record<string, unknown>,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<void> {
+      assertValidIssueKey(key);
+      if (typeof transitionId !== 'string' || transitionId.trim().length === 0) {
+        throw new JiraBridgeError('validation', 'transitionId must be a non-empty string');
+      }
+
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      // Read transitions metadata once internally before local schema validation (C-08)
+      const transitions = await profile.getTransitions(key, effectiveCtx);
+      validateTransitionLocally(transitions, transitionId, fields);
+      await profile.transition(key, transitionId, fields, effectiveCtx);
+    },
+
+    async assignIssue(
+      key: string,
+      input: AssignIssueInput,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<void> {
+      assertValidIssueKey(key);
+      if (!input || typeof input !== 'object') {
+        throw new JiraBridgeError('validation', 'Assign input is required');
+      }
+
+      const hasUser = input.user !== undefined;
+      const hasToCurrent = input.toCurrentUser !== undefined;
+
+      if (hasUser && hasToCurrent) {
+        throw new JiraBridgeError(
+          'validation',
+          'assignIssue requires either user or toCurrentUser, not both',
+        );
+      }
+      if (!hasUser && !hasToCurrent) {
+        throw new JiraBridgeError(
+          'validation',
+          'assignIssue requires either user or toCurrentUser: true (unassign is not supported)',
+        );
+      }
+      if (hasToCurrent && input.toCurrentUser !== true) {
+        throw new JiraBridgeError('validation', 'toCurrentUser must be true when provided');
+      }
+      if (hasUser && (typeof input.user !== 'string' || input.user.trim().length === 0)) {
+        throw new JiraBridgeError(
+          'validation',
+          'user must be a non-empty, non-whitespace string (unassign is not supported)',
+        );
+      }
+
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      let targetUser: string;
+      if (input.toCurrentUser === true) {
+        const me = await profile.getMyself(effectiveCtx);
+        if (!me.name) {
+          throw new JiraBridgeError(
+            'server-error',
+            'Unable to resolve current user name from /myself',
+          );
+        }
+        targetUser = me.name;
+      } else {
+        targetUser = input.user!;
+      }
+
+      await profile.assign(key, targetUser, effectiveCtx);
+    },
+
+    async searchUsers(
+      query: string,
+      maxResults?: number,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<User[]> {
+      if (typeof query !== 'string' || query.length < MIN_USER_SEARCH_QUERY_LEN) {
+        throw new JiraBridgeError(
+          'validation',
+          `User search query must be at least ${MIN_USER_SEARCH_QUERY_LEN} characters`,
+        );
+      }
+      const limit = maxResults ?? DEFAULT_USER_SEARCH_MAX_RESULTS;
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAX_USER_SEARCH_RESULTS) {
+        throw new JiraBridgeError(
+          'validation',
+          `maxResults must be an integer between 1 and ${MAX_USER_SEARCH_RESULTS}`,
+        );
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.searchUsers(query, limit, effectiveCtx);
+    },
+
+    async getMyself(ctx?: CoreContext, connection?: string): Promise<User> {
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getMyself(effectiveCtx);
+    },
+
+    async listProjects(ctx?: CoreContext, connection?: string): Promise<Project[]> {
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getProjects(effectiveCtx);
+    },
+
+    async listStatuses(
+      projectKey?: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Status[]> {
+      if (projectKey !== undefined) {
+        assertValidProjectKey(projectKey);
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getStatuses(projectKey, effectiveCtx);
+    },
+
+    async listFields(ctx?: CoreContext, connection?: string): Promise<Field[]> {
+      const { profile, baseUrl, effectiveCtx } = await createProfileForCall(ctx, connection);
+      const { entries } = await fieldCache.refresh(baseUrl, () =>
+        profile.getFieldCatalog(effectiveCtx),
+      );
+      return entries.map(toPublicField);
+    },
+
+    async listIssueTypes(ctx?: CoreContext, connection?: string): Promise<IssueType[]> {
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getIssueTypes(effectiveCtx);
+    },
+
+    async getCreateMeta(
+      projectKey: string,
+      issueTypeId: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<CreateMeta> {
+      assertValidProjectKey(projectKey);
+      if (typeof issueTypeId !== 'string' || issueTypeId.length === 0) {
+        throw new JiraBridgeError('validation', 'issueTypeId must be a non-empty string');
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getCreateMeta(projectKey, issueTypeId, effectiveCtx);
+    },
+
+    async createIssue(_input: CreateIssueInput, _ctx?: CoreContext): Promise<Issue> {
+      throw new JiraBridgeError(
+        'capability_unavailable',
+        'createIssue is reserved and not implemented in this version',
+      );
+    },
+  };
+}

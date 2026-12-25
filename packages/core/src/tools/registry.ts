@@ -1,0 +1,238 @@
+import type {
+  AssignIssueInput,
+  CoreContext,
+  JiraQueryScope,
+  ToolDefinition,
+  ToolGroup,
+  ToolRegistry,
+  ToolResult,
+  ToolSelectionPolicy,
+} from '../dto/types.js';
+import { toToolResultError } from '../errors/index.js';
+import type { JiraServiceLayer } from '../services/jiraServices.js';
+import { TOOL_INPUT_SCHEMAS } from './schemas.js';
+import { validateToolInput } from './schemaValidator.js';
+
+const CREDENTIALS_CAPABILITY = Object.freeze(['credentials'] as const);
+
+function defineTool(
+  name: string,
+  group: ToolGroup,
+  description: string,
+  requiredProfileFeatures: readonly string[],
+  handler: (args: Record<string, unknown>, ctx?: CoreContext) => Promise<unknown>,
+): ToolDefinition {
+  const inputSchema = TOOL_INPUT_SCHEMAS[name];
+  return {
+    name,
+    group,
+    description,
+    inputSchema,
+    requiredCapabilities: CREDENTIALS_CAPABILITY,
+    requiredProfileFeatures: Object.freeze([...requiredProfileFeatures]),
+    async execute(input: unknown, ctx?: CoreContext): Promise<ToolResult> {
+      try {
+        const args = validateToolInput(name, input, inputSchema);
+        const value = await handler(args, ctx);
+        return { ok: true, value };
+      } catch (err) {
+        return toToolResultError(err, ctx?.credential?.token);
+      }
+    },
+  };
+}
+
+export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefinition[] {
+  return [
+    defineTool(
+      'jira_search_issues',
+      'read',
+      'Search Jira issues by projectKey or JQL with lightweight default fields (9 base fields) and pagination.',
+      ['search'],
+      (args, ctx) =>
+        services.searchIssues(
+          {
+            scope: args.scope as JiraQueryScope,
+            maxResults: args.maxResults as number | undefined,
+            startAt: args.startAt as number | undefined,
+            fields: args.fields as string[] | undefined,
+            connection: args.connection as string | undefined,
+          },
+          ctx,
+        ),
+    ),
+    defineTool(
+      'jira_get_issue',
+      'read',
+      'Get Jira issue details including description, attachments, extended system fields, and non-empty custom fields.',
+      ['issue.read'],
+      (args, ctx) =>
+        services.getIssue(
+          args.key as string,
+          args.fields as string[] | undefined,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_comments',
+      'read',
+      'List comments on a Jira issue (up to 200 comments in chronological order).',
+      ['comment.read'],
+      (args, ctx) =>
+        services.getComments(
+          args.key as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_add_comment',
+      'write',
+      'Add a plain-text / Jira wiki-compatible comment (1..32767 chars, non-whitespace) to a Jira issue.',
+      ['comment.write'],
+      (args, ctx) =>
+        services.addComment(
+          args.key as string,
+          args.body as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_transitions',
+      'read',
+      'Get available workflow transitions for a Jira issue, including requiredFields and all screenFields metadata.',
+      ['transition.read'],
+      (args, ctx) =>
+        services.getTransitions(
+          args.key as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_transition_issue',
+      'write',
+      'Transition a Jira issue to another workflow status with optional screen fields. Common field shapes: resolution={ name: "Done" } or { id: "10000" }, priority={ name: "High" }, option={ value: "Yes" }, user={ name: "alice" }, array=[{ name: "v1.0" }] or ["labelA"].',
+      ['transition.write'],
+      (args, ctx) =>
+        services.transitionIssue(
+          args.key as string,
+          args.transitionId as string,
+          args.fields as Record<string, unknown> | undefined,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_assign_issue',
+      'write',
+      'Assign a Jira issue to a specified Jira username (User.name on DC) or to the current user (toCurrentUser: true). Unassign is not supported.',
+      ['issue.assign'],
+      (args, ctx) =>
+        services.assignIssue(
+          args.key as string,
+          {
+            ...(args.user !== undefined ? { user: args.user as string } : {}),
+            ...(args.toCurrentUser !== undefined
+              ? { toCurrentUser: args.toCurrentUser as true }
+              : {}),
+          } satisfies AssignIssueInput,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_search_users',
+      'read',
+      'Search Jira users by username/display query (minimum 2 characters, default 20, max 50).',
+      ['user.search'],
+      (args, ctx) =>
+        services.searchUsers(
+          args.query as string,
+          args.maxResults as number | undefined,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_myself',
+      'read',
+      'Get the currently authenticated Jira user profile.',
+      ['user.myself'],
+      (args, ctx) =>
+        services.getMyself(ctx, args.connection as string | undefined),
+    ),
+    defineTool(
+      'jira_list_projects',
+      'metadata',
+      'List Jira projects accessible to the authenticated user.',
+      ['metadata.projects'],
+      (args, ctx) =>
+        services.listProjects(ctx, args.connection as string | undefined),
+    ),
+    defineTool(
+      'jira_list_statuses',
+      'metadata',
+      'List Jira statuses globally or for a specific projectKey (deduplicated by status id).',
+      ['metadata.statuses'],
+      (args, ctx) =>
+        services.listStatuses(
+          args.projectKey as string | undefined,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_list_fields',
+      'metadata',
+      'List Jira system and custom fields and refresh the field catalog cache.',
+      ['metadata.fields'],
+      (args, ctx) =>
+        services.listFields(ctx, args.connection as string | undefined),
+    ),
+    defineTool(
+      'jira_list_issuetypes',
+      'metadata',
+      'List Jira issue types.',
+      ['metadata.issuetypes'],
+      (args, ctx) =>
+        services.listIssueTypes(ctx, args.connection as string | undefined),
+    ),
+    defineTool(
+      'jira_get_createmeta',
+      'metadata',
+      'Get create metadata (fields, required flags, schema types) for a projectKey and issueTypeId.',
+      ['metadata.createmeta'],
+      (args, ctx) =>
+        services.getCreateMeta(
+          args.projectKey as string,
+          args.issueTypeId as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+  ];
+}
+
+export function createToolRegistry(definitions: ToolDefinition[]): ToolRegistry {
+  const ordered = Object.freeze([...definitions]);
+  const byName = new Map<string, ToolDefinition>(ordered.map((d) => [d.name, d]));
+
+  return {
+    list(): ToolDefinition[] {
+      return [...ordered];
+    },
+    get(name: string): ToolDefinition | undefined {
+      return byName.get(name);
+    },
+    select(policy: ToolSelectionPolicy): ToolDefinition[] {
+      if (policy.mode === 'all') {
+        return [...ordered];
+      }
+      const allowSet = new Set(policy.enabledTools);
+      return ordered.filter((d) => allowSet.has(d.name));
+    },
+  };
+}

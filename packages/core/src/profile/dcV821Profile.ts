@@ -1,0 +1,358 @@
+import type {
+  Comment,
+  CoreContext,
+  CreateMeta,
+  FetchLike,
+  Field,
+  Issue,
+  IssueType,
+  JiraApiProfile,
+  JiraConnectionConfig,
+  JiraCredential,
+  Logger,
+  NormalizedSearchRequest,
+  Page,
+  Project,
+  Status,
+  Transition,
+  User,
+} from '../dto/types.js';
+import { JiraBridgeError } from '../errors/index.js';
+import { noopLogger, normalizeBaseUrl } from '../ports/index.js';
+import { jiraHttpRequest } from './httpClient.js';
+import {
+  DETAIL_BASE_FIELDS,
+  LIST_BASE_FIELDS,
+  dedupeStatuses,
+  normalizeComment,
+  normalizeFieldCatalogEntry,
+  normalizeFieldMeta,
+  normalizeIssue,
+  normalizeIssueType,
+  normalizeProject,
+  normalizeStatus,
+  normalizeTransition,
+  normalizeUser,
+  toPublicField,
+  type FieldCatalogEntry,
+} from './normalizers.js';
+
+export const MAX_COMMENTS_LIMIT = 200;
+export const MAX_SEARCH_TIMEOUT_MS = 30000;
+const COMMENTS_PAGE_SIZE = 100;
+
+export interface DcV821ProfileOptions {
+  connection: JiraConnectionConfig;
+  credential: JiraCredential;
+  logger?: Logger;
+  fetchImpl?: FetchLike;
+  fieldCatalog?: Map<string, FieldCatalogEntry>;
+}
+
+export interface InternalDcV821Profile extends JiraApiProfile {
+  getFieldCatalog(ctx: CoreContext): Promise<FieldCatalogEntry[]>;
+}
+
+export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV821Profile {
+  const baseUrl = normalizeBaseUrl(options.connection.baseUrl);
+  const apiRoot = `${baseUrl}/rest/api/2`;
+  const timeoutMs = options.connection.timeoutMs;
+  const credential = options.credential;
+  const logger = options.logger ?? noopLogger;
+  const fetchImpl = options.fetchImpl;
+  const fieldCatalog = options.fieldCatalog;
+
+  function authHeader(cred: JiraCredential): Record<string, string> {
+    return {
+      Authorization: `Bearer ${cred.token}`,
+    };
+  }
+
+  async function request<T>(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    path: string,
+    opts?: {
+      body?: unknown;
+      timeoutMs?: number;
+      expectNoContent?: boolean;
+      ctx?: CoreContext;
+    },
+  ): Promise<T> {
+    const activeCred = opts?.ctx?.credential ?? credential;
+    return jiraHttpRequest<T>({
+      method,
+      url: `${apiRoot}${path}`,
+      headers: authHeader(activeCred),
+      body: opts?.body,
+      timeoutMs: opts?.timeoutMs ?? timeoutMs,
+      expectNoContent: opts?.expectNoContent,
+      secretToRedact: activeCred.token,
+      fetchImpl,
+    });
+  }
+
+  return {
+    id: 'dc-v8.21',
+    authHeader,
+
+    async searchIssues(req: NormalizedSearchRequest, ctx: CoreContext): Promise<Page<Issue>> {
+      const explicitFields = req.fields;
+      const fieldsToRequest = explicitFields
+        ? Array.from(new Set([...LIST_BASE_FIELDS, ...explicitFields]))
+        : [...LIST_BASE_FIELDS];
+
+      const effectiveTimeout = Math.min(MAX_SEARCH_TIMEOUT_MS, timeoutMs);
+      const data = await request<{
+        issues?: unknown[];
+        total?: number;
+        startAt?: number;
+        maxResults?: number;
+      }>('POST', '/search', {
+        body: {
+          jql: req.jql,
+          startAt: req.startAt,
+          maxResults: req.maxResults,
+          fields: fieldsToRequest,
+        },
+        timeoutMs: effectiveTimeout,
+        ctx,
+      });
+
+      const rawIssues = Array.isArray(data.issues) ? data.issues : [];
+      const items = rawIssues.map((raw) =>
+        normalizeIssue(raw, {
+          mode: 'search',
+          baseUrl,
+          explicitFields,
+          fieldCatalog,
+        }),
+      );
+      const startAt = typeof data.startAt === 'number' ? data.startAt : req.startAt;
+      const maxResults = typeof data.maxResults === 'number' ? data.maxResults : req.maxResults;
+      const total = typeof data.total === 'number' ? data.total : items.length;
+
+      return {
+        items,
+        total,
+        startAt,
+        maxResults,
+        hasMore: startAt + items.length < total,
+      };
+    },
+
+    async getIssue(key: string, fields: string[] | undefined, ctx: CoreContext): Promise<Issue> {
+      const fieldsParam = fields
+        ? Array.from(new Set([...DETAIL_BASE_FIELDS, ...fields])).join(',')
+        : '*navigable,attachment';
+
+      const data = await request<unknown>(
+        'GET',
+        `/issue/${encodeURIComponent(key)}?fields=${encodeURIComponent(fieldsParam)}`,
+        { ctx },
+      );
+
+      return normalizeIssue(data, {
+        mode: 'detail',
+        baseUrl,
+        explicitFields: fields,
+        fieldCatalog,
+      });
+    },
+
+    async getComments(key: string, ctx: CoreContext): Promise<Comment[]> {
+      const comments: Comment[] = [];
+      let startAt = 0;
+      let total = Infinity;
+
+      while (comments.length < MAX_COMMENTS_LIMIT && startAt < total) {
+        const remaining = MAX_COMMENTS_LIMIT - comments.length;
+        const pageSize = Math.min(COMMENTS_PAGE_SIZE, remaining);
+        const data = await request<{
+          comments?: unknown[];
+          total?: number;
+          startAt?: number;
+          maxResults?: number;
+        }>(
+          'GET',
+          `/issue/${encodeURIComponent(key)}/comment?startAt=${startAt}&maxResults=${pageSize}`,
+          { ctx },
+        );
+
+        const batch = Array.isArray(data.comments) ? data.comments : [];
+        total = typeof data.total === 'number' ? data.total : startAt + batch.length;
+
+        for (const rawComment of batch) {
+          if (comments.length >= MAX_COMMENTS_LIMIT) break;
+          comments.push(normalizeComment(rawComment));
+        }
+
+        if (batch.length === 0) {
+          break;
+        }
+        startAt += batch.length;
+      }
+
+      if (Number.isFinite(total) && total > MAX_COMMENTS_LIMIT) {
+        logger.warn(
+          `Comments for ${key} truncated at ${MAX_COMMENTS_LIMIT} of ${total} total comments`,
+          { key, total, limit: MAX_COMMENTS_LIMIT },
+        );
+      }
+
+      return comments;
+    },
+
+    async addComment(key: string, body: string, ctx: CoreContext): Promise<Comment> {
+      const data = await request<unknown>('POST', `/issue/${encodeURIComponent(key)}/comment`, {
+        body: { body },
+        ctx,
+      });
+      return normalizeComment(data);
+    },
+
+    async getTransitions(key: string, ctx: CoreContext): Promise<Transition[]> {
+      const data = await request<{ transitions?: unknown[] }>(
+        'GET',
+        `/issue/${encodeURIComponent(key)}/transitions?expand=transitions.fields`,
+        { ctx },
+      );
+      const list = Array.isArray(data.transitions) ? data.transitions : [];
+      return list.map((t) => normalizeTransition(t));
+    },
+
+    async transition(
+      key: string,
+      transitionId: string,
+      fields: Record<string, unknown> | undefined,
+      ctx: CoreContext,
+    ): Promise<void> {
+      const payload: Record<string, unknown> = {
+        transition: { id: transitionId },
+      };
+      if (fields && Object.keys(fields).length > 0) {
+        payload.fields = fields;
+      }
+      await request<void>('POST', `/issue/${encodeURIComponent(key)}/transitions`, {
+        body: payload,
+        expectNoContent: true,
+        ctx,
+      });
+    },
+
+    async assign(key: string, user: string, ctx: CoreContext): Promise<void> {
+      await request<void>('PUT', `/issue/${encodeURIComponent(key)}/assignee`, {
+        body: { name: user },
+        expectNoContent: true,
+        ctx,
+      });
+    },
+
+    async getProjects(ctx: CoreContext): Promise<Project[]> {
+      const data = await request<unknown[]>('GET', '/project', { ctx });
+      return Array.isArray(data) ? data.map((p) => normalizeProject(p)) : [];
+    },
+
+    async getStatuses(projectKey: string | undefined, ctx: CoreContext): Promise<Status[]> {
+      if (projectKey !== undefined) {
+        const data = await request<Array<{ statuses?: unknown[] }>>(
+          'GET',
+          `/project/${encodeURIComponent(projectKey)}/statuses`,
+          { ctx },
+        );
+        const flat: Status[] = [];
+        if (Array.isArray(data)) {
+          for (const group of data) {
+            if (Array.isArray(group?.statuses)) {
+              for (const rawStatus of group.statuses) {
+                flat.push(normalizeStatus(rawStatus));
+              }
+            }
+          }
+        }
+        return dedupeStatuses(flat);
+      }
+
+      const data = await request<unknown[]>('GET', '/status', { ctx });
+      const list = Array.isArray(data) ? data.map((s) => normalizeStatus(s)) : [];
+      return dedupeStatuses(list);
+    },
+
+    async searchUsers(
+      query: string,
+      maxResults: number | undefined,
+      ctx: CoreContext,
+    ): Promise<User[]> {
+      const limit = maxResults ?? 20;
+      const data = await request<unknown[]>(
+        'GET',
+        `/user/search?username=${encodeURIComponent(query)}&maxResults=${limit}`,
+        { ctx },
+      );
+      return Array.isArray(data) ? data.map((u) => normalizeUser(u)) : [];
+    },
+
+    async getMyself(ctx: CoreContext): Promise<User> {
+      const data = await request<unknown>('GET', '/myself', { ctx });
+      return normalizeUser(data);
+    },
+
+    async getFieldCatalog(ctx: CoreContext): Promise<FieldCatalogEntry[]> {
+      const data = await request<unknown[]>('GET', '/field', { ctx });
+      return Array.isArray(data) ? data.map((f) => normalizeFieldCatalogEntry(f)) : [];
+    },
+
+    async getFields(ctx: CoreContext): Promise<Field[]> {
+      const catalog = await this.getFieldCatalog(ctx);
+      return catalog.map(toPublicField);
+    },
+
+    async getIssueTypes(ctx: CoreContext): Promise<IssueType[]> {
+      const data = await request<unknown[]>('GET', '/issuetype', { ctx });
+      return Array.isArray(data) ? data.map((t) => normalizeIssueType(t)) : [];
+    },
+
+    async getCreateMeta(
+      projectKey: string,
+      issueTypeId: string,
+      ctx: CoreContext,
+    ): Promise<CreateMeta> {
+      const data = await request<{
+        projects?: Array<{
+          key?: string;
+          issuetypes?: Array<{
+            id?: string;
+            fields?: Record<string, unknown>;
+          }>;
+        }>;
+      }>(
+        'GET',
+        `/issue/createmeta?projectKeys=${encodeURIComponent(projectKey)}&issuetypeIds=${encodeURIComponent(issueTypeId)}&expand=projects.issuetypes.fields`,
+        { ctx },
+      );
+
+      const projects = Array.isArray(data.projects) ? data.projects : [];
+      const project =
+        projects.find((p) => p.key?.toLowerCase() === projectKey.toLowerCase()) ?? projects[0];
+      const issueTypes = Array.isArray(project?.issuetypes) ? project.issuetypes : [];
+      const issueType = issueTypes.find((it) => String(it.id) === issueTypeId);
+
+      if (!project || !issueType) {
+        throw new JiraBridgeError(
+          'not-found',
+          `Create metadata not found for project "${projectKey}" and issueTypeId "${issueTypeId}"`,
+        );
+      }
+
+      const rawFields = issueType.fields ?? {};
+      const fields = Object.entries(rawFields).map(([fieldId, meta]) =>
+        normalizeFieldMeta(fieldId, meta),
+      );
+
+      return {
+        projectKey: project.key ?? projectKey,
+        issueTypeId: String(issueType.id ?? issueTypeId),
+        fields,
+      };
+    },
+  };
+}

@@ -8,3 +8,6 @@ coverage/
 .env.*
 .DS_Store
 Thumbs.db
+packages/core/core-contract.md
+packages/core/07-config-and-constraints.md
+*.tgz
