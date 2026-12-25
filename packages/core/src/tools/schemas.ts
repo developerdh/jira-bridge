@@ -89,6 +89,12 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
       key: ISSUE_KEY_PROP,
       transitionId: { type: 'string', minLength: 1 },
       fields: { type: 'object' },
+      comment: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 32767,
+        description: 'Optional transition comment (1..32767 chars, non-whitespace)',
+      },
       connection: CONNECTION_PROP,
     },
   },

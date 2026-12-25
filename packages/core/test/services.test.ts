@@ -78,6 +78,7 @@ describe('services, transitions local validation, assign & createIssue (Tasks 5.
 
   it('validates transitions locally before POST /transitions and handles all edge cases', async () => {
     let postCount = 0;
+    const postedBodies: Array<Record<string, unknown>> = [];
     const transitionsPayload = {
       transitions: [
         {
@@ -125,6 +126,7 @@ describe('services, transitions local validation, assign & createIssue (Tasks 5.
       }
       if (init?.method === 'POST' && String(url).endsWith('/transitions')) {
         postCount++;
+        postedBodies.push(JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>);
         return new Response(null, { status: 204 });
       }
       throw new Error(`Unexpected call: ${init?.method} ${url}`);
@@ -188,6 +190,96 @@ describe('services, transitions local validation, assign & createIssue (Tasks 5.
       DIRECT_CTX,
     );
     expect(postCount).toBe(1);
+    expect(postedBodies[0]).toEqual({
+      transition: { id: '31' },
+      fields: { resolution: 'Fixed', fixVersions: [{ id: '100' }] },
+    });
+
+    // 7. Invalid transition comment (whitespace or >32767) -> validation before any Jira request
+    const callsBeforeBadComment = fetchMock.mock.calls.length;
+    await expect(
+      core.transitionIssue('PROJ-1', '31', { resolution: 'Fixed' }, DIRECT_CTX, '   \n\t '),
+    ).rejects.toMatchObject({ code: 'validation' });
+    await expect(
+      core.transitionIssue('PROJ-1', '31', { resolution: 'Fixed' }, DIRECT_CTX, 'x'.repeat(32768)),
+    ).rejects.toMatchObject({ code: 'validation' });
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeBadComment);
+
+    // 8. Valid transition with atomic comment via tool execute -> sends update.comment
+    const toolRes = await core.tools.get('jira_transition_issue')!.execute(
+      {
+        key: 'PROJ-1',
+        transitionId: '31',
+        fields: { resolution: { name: 'Fixed' } },
+        comment: '已完成验证，准予关闭',
+      },
+      DIRECT_CTX,
+    );
+    expect(toolRes).toEqual({ ok: true, value: undefined });
+    expect(postCount).toBe(2);
+    expect(postedBodies[1]).toEqual({
+      transition: { id: '31' },
+      fields: { resolution: { name: 'Fixed' } },
+      update: {
+        comment: [{ add: { body: '已完成验证，准予关闭' } }],
+      },
+    });
+  });
+
+  it('falls back to POST /comment when transitioning with comment on a screenless transition (hasScreen: false)', async () => {
+    const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+    const fetchMock = vi.fn<FetchLike>(async (url, init) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: u.pathname, body });
+
+      if (method === 'GET' && u.pathname.endsWith('/transitions')) {
+        return jsonResponse({
+          transitions: [
+            {
+              id: '21',
+              name: 'Start Progress',
+              hasScreen: false,
+              to: { id: '3', name: 'In Progress', statusCategory: { key: 'indeterminate' } },
+              fields: {},
+            },
+          ],
+        });
+      }
+      if (method === 'POST' && u.pathname.endsWith('/transitions')) {
+        return new Response(null, { status: 204 });
+      }
+      if (method === 'POST' && u.pathname.endsWith('/comment')) {
+        return jsonResponse({
+          id: 'c-200',
+          body: '无弹窗流转备注',
+          created: '2026-01-01T00:00:00Z',
+          updated: '2026-01-01T00:00:00Z',
+        });
+      }
+      throw new Error(`Unexpected call: ${method} ${u.pathname}`);
+    });
+
+    const core = createJiraCore({ fetch: fetchMock });
+    const res = await core.tools.get('jira_transition_issue')!.execute(
+      { key: 'PROJ-1', transitionId: '21', comment: '无弹窗流转备注' },
+      DIRECT_CTX,
+    );
+    expect(res).toEqual({ ok: true, value: undefined });
+    expect(calls).toEqual([
+      { method: 'GET', path: '/rest/api/2/issue/PROJ-1/transitions', body: undefined },
+      {
+        method: 'POST',
+        path: '/rest/api/2/issue/PROJ-1/transitions',
+        body: { transition: { id: '21' } },
+      },
+      {
+        method: 'POST',
+        path: '/rest/api/2/issue/PROJ-1/comment',
+        body: { body: '无弹窗流转备注' },
+      },
+    ]);
   });
 
   it('normalizes Jira workflow validator 400 with raw error details', async () => {

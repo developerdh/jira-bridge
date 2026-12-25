@@ -45,7 +45,19 @@ Exposes the Jira operations and their required read dependencies as version-inde
 - **THEN** 返回 `not-found` 或 `forbidden`，不产生写操作
 
 ### Requirement: 带必填字段的状态流转
-系统 SHALL 仅接受当前可用流转标识；`jira_transition_issue` 提交前内部读一次 `GET /issue/{key}/transitions?expand=transitions.fields` 做本地 schema 校验（含 `transitionId`、`screenFields`、必填缺失及 `hasDefaultValue` 豁免、类型与 `allowedValues` 兼容比对），失败不发送 `POST /transitions`；`supported: true` 覆盖 `string`/`number`/`option`/`array`/`date`/`datetime`/`user`/`resolution`/`priority`/`version`/`component`，未列类型显式拒绝；validator 400 归一化为含原始明细的 `validation`。
+系统 SHALL 仅接受当前可用流转标识；`jira_transition_issue` 支持可选流转备注 `comment?: string`（1~32767 字符且非纯空白，不合法时在发任何 Jira 请求前返回 `validation`，合法时随 `POST /transitions` 的 `update.comment` 原子写入）；提交前内部读一次 `GET /issue/{key}/transitions?expand=transitions.fields` 做本地 schema 校验（含 `transitionId`、`screenFields`、必填缺失及 `hasDefaultValue` 豁免、类型与 `allowedValues` 兼容比对），失败不发送 `POST /transitions`；`supported: true` 覆盖 `string`/`number`/`option`/`array`/`date`/`datetime`/`user`/`resolution`/`priority`/`version`/`component`，未列类型显式拒绝；validator 400 归一化为含原始明细的 `validation`。
+
+#### Scenario: 流转时原子附带备注评论
+- **WHEN** 调用 `jira_transition_issue` 对带流转界面（`hasScreen: true`）的流转传入合法 `comment`
+- **THEN** 系统在 `POST /transitions` 请求体附带 `update: { comment: [{ add: { body: comment } }] }`，流转与评论原子生效
+
+#### Scenario: 无弹窗流转附带备注评论自动补写
+- **WHEN** 调用 `jira_transition_issue` 对无流转界面（`hasScreen: false`）的流转传入合法 `comment`
+- **THEN** 系统先执行 `POST /transitions`（不传会被 Jira DC 静默忽略的 `update.comment`），流转成功后自动调用 `POST /issue/{key}/comment` 写入备注评论
+
+#### Scenario: 流转备注为空白或超长
+- **WHEN** 调用 `jira_transition_issue` 传入纯空白或超过 32767 字符的 `comment`
+- **THEN** 系统返回 `validation` 且不发送任何 Jira 请求
 
 #### Scenario: 有效流转含必填字段
 - **WHEN** 提交当前 Issue 可用流转标识及满足 `requiredFields` 的 `fields`

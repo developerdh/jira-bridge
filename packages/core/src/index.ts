@@ -84,6 +84,11 @@ export { DEFAULT_FIELD_CACHE_TTL_MS, FieldCatalogCache } from './query/fieldCach
 export { TOOL_INPUT_SCHEMAS } from './tools/schemas.js';
 export { validateToolInput } from './tools/schemaValidator.js';
 export { createToolRegistry } from './tools/registry.js';
+export {
+  redactSensitiveText,
+  redactToolValue,
+  type RedactOptions,
+} from './security/redactor.js';
 
 export function createJiraCore(options: CoreOptions = {}): JiraCore {
   const services = createJiraServices(options);
@@ -96,8 +101,8 @@ export function createJiraCore(options: CoreOptions = {}): JiraCore {
     getComments: (key, ctx) => services.getComments(key, ctx),
     addComment: (key, body, ctx) => services.addComment(key, body, ctx),
     getTransitions: (key, ctx) => services.getTransitions(key, ctx),
-    transitionIssue: (key, transitionId, fields, ctx) =>
-      services.transitionIssue(key, transitionId, fields, ctx),
+    transitionIssue: (key, transitionId, fields, ctx, comment) =>
+      services.transitionIssue(key, transitionId, fields, ctx, undefined, comment),
     assignIssue: (key, input, ctx) => services.assignIssue(key, input, ctx),
     searchUsers: (query, maxResults, ctx) => services.searchUsers(query, maxResults, ctx),
     getMyself: (ctx) => services.getMyself(ctx),

@@ -245,6 +245,7 @@ export interface JiraApiProfile {
     transitionId: string,
     fields: Record<string, unknown> | undefined,
     ctx: CoreContext,
+    comment?: string,
   ): Promise<void>;
   assign(key: string, user: string, ctx: CoreContext): Promise<void>;
   getProjects(ctx: CoreContext): Promise<Project[]>;
@@ -288,6 +289,7 @@ export interface JiraCore {
     transitionId: string,
     fields?: Record<string, unknown>,
     ctx?: CoreContext,
+    comment?: string,
   ): Promise<void>;
   assignIssue(key: string, input: AssignIssueInput, ctx?: CoreContext): Promise<void>;
   searchUsers(query: string, maxResults?: number, ctx?: CoreContext): Promise<User[]>;

@@ -9,6 +9,7 @@ import type {
   ToolSelectionPolicy,
 } from '../dto/types.js';
 import { toToolResultError } from '../errors/index.js';
+import { redactToolValue } from '../security/redactor.js';
 import type { JiraServiceLayer } from '../services/jiraServices.js';
 import { TOOL_INPUT_SCHEMAS } from './schemas.js';
 import { validateToolInput } from './schemaValidator.js';
@@ -33,7 +34,10 @@ function defineTool(
     async execute(input: unknown, ctx?: CoreContext): Promise<ToolResult> {
       try {
         const args = validateToolInput(name, input, inputSchema);
-        const value = await handler(args, ctx);
+        const rawValue = await handler(args, ctx);
+        const value = redactToolValue(rawValue, {
+          knownSecrets: ctx?.credential?.token ? [ctx.credential.token] : undefined,
+        });
         return { ok: true, value };
       } catch (err) {
         return toToolResultError(err, ctx?.credential?.token);
@@ -114,7 +118,7 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
     defineTool(
       'jira_transition_issue',
       'write',
-      'Transition a Jira issue to another workflow status with optional screen fields. Common field shapes: resolution={ name: "Done" } or { id: "10000" }, priority={ name: "High" }, option={ value: "Yes" }, user={ name: "alice" }, array=[{ name: "v1.0" }] or ["labelA"].',
+      'Transition a Jira issue to another workflow status with optional screen fields and an optional transition comment (1..32767 chars, non-whitespace, written atomically via Jira update.comment). Common field shapes: resolution={ name: "Done" } or { id: "10000" }, priority={ name: "High" }, option={ value: "Yes" }, user={ name: "alice" }, array=[{ name: "v1.0" }] or ["labelA"].',
       ['transition.write'],
       (args, ctx) =>
         services.transitionIssue(
@@ -123,6 +127,7 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
           args.fields as Record<string, unknown> | undefined,
           ctx,
           args.connection as string | undefined,
+          args.comment as string | undefined,
         ),
     ),
     defineTool(

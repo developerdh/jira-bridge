@@ -42,6 +42,7 @@ export interface JiraServiceLayer {
     fields?: Record<string, unknown>,
     ctx?: CoreContext,
     connection?: string,
+    comment?: string,
   ): Promise<void>;
   assignIssue(
     key: string,
@@ -225,17 +226,37 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       fields?: Record<string, unknown>,
       ctx?: CoreContext,
       connection?: string,
+      comment?: string,
     ): Promise<void> {
       assertValidIssueKey(key);
       if (typeof transitionId !== 'string' || transitionId.trim().length === 0) {
         throw new JiraBridgeError('validation', 'transitionId must be a non-empty string');
       }
+      if (
+        comment !== undefined &&
+        (typeof comment !== 'string' ||
+          comment.length < 1 ||
+          comment.length > MAX_COMMENT_LENGTH ||
+          comment.trim().length === 0)
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          `Transition comment must be 1..${MAX_COMMENT_LENGTH} characters and not whitespace-only`,
+        );
+      }
 
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
       // Read transitions metadata once internally before local schema validation (C-08)
       const transitions = await profile.getTransitions(key, effectiveCtx);
-      validateTransitionLocally(transitions, transitionId, fields);
-      await profile.transition(key, transitionId, fields, effectiveCtx);
+      const target = validateTransitionLocally(transitions, transitionId, fields);
+      if (comment !== undefined && !target.hasScreen) {
+        // Jira DC silently ignores update.comment on screenless transitions (hasScreen: false);
+        // run the transition then post the comment explicitly so it is never dropped.
+        await profile.transition(key, transitionId, fields, effectiveCtx);
+        await profile.addComment(key, comment, effectiveCtx);
+        return;
+      }
+      await profile.transition(key, transitionId, fields, effectiveCtx, comment);
     },
 
     async assignIssue(

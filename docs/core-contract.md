@@ -134,7 +134,7 @@ function createJiraCore(options?: CoreOptions): JiraCore;
 ```
 
 - `JiraBridgeError`：profile、query 校验与 service 层统一 `throw JiraBridgeError`；未知异常在抛出前归一化为 `internal`。
-- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。
+- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。成功返回前，对面向 AI/MCP 的工具输出正文统一执行高置信度敏感信息脱敏（私钥块、认证头、JWT、带密码连接串、主流平台固定前缀密钥、高确定性中英文键值密码/令牌及已知 PAT 明文，跳过元数据键与占位符）；core Service 能力层（`core.getIssue` 等）保留原文供面向用户的只读面板 UI 展示。
 - 壳只做包装：dsh 路由映射为统一信封；MCP 映射 `ok:false` 为 `isError: true` 的 text content block（含 `code`/`message`/`detail?`），`void` 结果映射为空文本 content block。
 - core 导出 `TOOL_INPUT_SCHEMAS: Record<string, JsonSchema>`，内容与下文 14 个工具的规范 Schema 一致，供两壳直接复用。
 
@@ -149,7 +149,7 @@ interface JiraApiProfile {
   getComments(key: string, ctx: CoreContext): Promise<Comment[]>;
   addComment(key: string, body: string, ctx: CoreContext): Promise<Comment>;
   getTransitions(key: string, ctx: CoreContext): Promise<Transition[]>;
-  transition(key: string, transitionId: string, fields: Record<string, unknown> | undefined, ctx: CoreContext): Promise<void>;
+  transition(key: string, transitionId: string, fields: Record<string, unknown> | undefined, ctx: CoreContext, comment?: string): Promise<void>;
   assign(key: string, user: string, ctx: CoreContext): Promise<void>;
   getProjects(ctx: CoreContext): Promise<Project[]>;
   getStatuses(projectKey: string | undefined, ctx: CoreContext): Promise<Status[]>;
@@ -250,7 +250,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `jira_get_comments` | read | `key: string`、`connection?` | `Comment[]` |
 | `jira_add_comment` | write | `key: string`、`body: string`（纯文本，wiki 兼容子集，1~32767 字符且非纯空白）、`connection?` | `Comment` |
 | `jira_get_transitions` | read | `key: string`、`connection?` | `Transition[]`（含 `requiredFields` 与 `screenFields`） |
-| `jira_transition_issue` | write | `key: string`、`transitionId: string`、`fields?: Record<string, unknown>`、`connection?` | `void` |
+| `jira_transition_issue` | write | `key: string`、`transitionId: string`、`fields?: Record<string, unknown>`、`comment?: string`（可选流转备注，1~32767 字符且非纯空白，随 `update.comment` 原子写入）、`connection?` | `void` |
 | `jira_assign_issue` | write | `key: string`、`user?: string`、`toCurrentUser?: true`（二者互斥必填其一；DC `user` 取 `User.name` 且非纯空白；首期不支持取消指派）、`connection?` | `void` |
 | `jira_search_users` | read | `query: string`（≥2 字符）、`maxResults?`（默认 20，1~50）、`connection?` | `User[]` |
 | `jira_get_myself` | read | `connection?` | `User` |
@@ -317,6 +317,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
       "key": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*-[0-9]+$" },
       "transitionId": { "type": "string", "minLength": 1 },
       "fields": { "type": "object" },
+      "comment": { "type": "string", "minLength": 1, "maxLength": 32767 },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   },
@@ -385,7 +386,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
   - 必填字段（`requiredFields`）缺失且 `hasDefaultValue !== true` → 返回自描述 `validation` 错误（附必填字段清单与 schema），不发送 `POST /transitions`；`hasDefaultValue === true` 的字段缺省未传时豁免本地必填拦截，由 Jira 填充默认值，显式传入时仍按类型与 `allowedValues` 校验。
   - 类型不符、值不在 `allowedValues`、`supported: false` 的字段类型 → `validation`，不发送 `POST /transitions`。`allowedValues` 校验兼容对象形态（按 `id`、`value` 或 `name` 匹配 `FieldOption.id`/`FieldOption.value`）与裸字符串值。
   - 支持类型透传；工具描述给出常见字段值形状示例（含 `resolution`/`priority`/`option`/`user`/`array`）。
-- 本地校验通过后发送 `POST /issue/{key}/transitions`；工作流 validator 触发的 Jira 400 归一化为 `validation` 错误并附 Jira 原始明细（本地校验错误不含 Jira 原始明细）。
+- 本地校验通过后发送 `POST /issue/{key}/transitions`；当显式传入可选 `comment`（1~32767 字符且非纯空白，空白/超长在发送任何请求前返回 `validation`）时，若目标流转带界面（`hasScreen === true`）则在请求体中附带 `update: { comment: [{ add: { body: comment } }] }` 原子写入，若目标流转无界面（`hasScreen === false`，Jira DC 会静默丢弃 `update.comment`）则在流转成功后自动补调 `POST /issue/{key}/comment` 写入备注；工作流 validator 触发的 Jira 400 归一化为 `validation` 错误并附 Jira 原始明细（本地校验错误不含 Jira 原始明细）。
 
 ### 创建 Issue 预留
 

@@ -225,12 +225,18 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
       transitionId: string,
       fields: Record<string, unknown> | undefined,
       ctx: CoreContext,
+      comment?: string,
     ): Promise<void> {
       const payload: Record<string, unknown> = {
         transition: { id: transitionId },
       };
       if (fields && Object.keys(fields).length > 0) {
         payload.fields = fields;
+      }
+      if (comment !== undefined) {
+        payload.update = {
+          comment: [{ add: { body: comment } }],
+        };
       }
       await request<void>('POST', `/issue/${encodeURIComponent(key)}/transitions`, {
         body: payload,
