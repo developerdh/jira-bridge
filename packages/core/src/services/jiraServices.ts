@@ -1,4 +1,6 @@
 import type {
+  ActivityEventType,
+  ActivityPage,
   AssignIssueInput,
   Comment,
   CoreContext,
@@ -6,21 +8,38 @@ import type {
   CreateIssueInput,
   CreateMeta,
   Field,
+  GetActivityOptions,
   Issue,
   IssueType,
+  ListVersionsOptions,
   Page,
   Project,
+  ProjectVersion,
   SearchIssuesInput,
   Status,
   Transition,
   User,
+  VersionIssueCounts,
 } from '../dto/types.js';
 import { JiraBridgeError } from '../errors/index.js';
 import { resolveExecutionContext } from '../ports/index.js';
 import { createDcV821Profile, type InternalDcV821Profile } from '../profile/dcV821Profile.js';
 import { toPublicField, type FieldCatalogEntry } from '../profile/normalizers.js';
 import { FieldCatalogCache, validateExplicitFields } from '../query/fieldCache.js';
-import { assertValidIssueKey, assertValidProjectKey, normalizeScope } from '../query/scope.js';
+import {
+  assertValidIssueKey,
+  assertValidProjectKey,
+  normalizeScope,
+  stripTrailingOrderBy,
+} from '../query/scope.js';
+import {
+  ACTIVITY_EVENT_TYPES,
+  DEFAULT_ACTIVITY_MAX_EVENTS,
+  DEFAULT_ACTIVITY_MAX_ISSUES,
+  MAX_ACTIVITY_MAX_EVENTS,
+  MAX_ACTIVITY_MAX_ISSUES,
+  flattenActivityEvents,
+} from './activity.js';
 import { validateTransitionLocally } from './transitionValidator.js';
 
 export const DEFAULT_SEARCH_MAX_RESULTS = 30;
@@ -67,6 +86,23 @@ export interface JiraServiceLayer {
     ctx?: CoreContext,
     connection?: string,
   ): Promise<CreateMeta>;
+  listVersions(
+    projectKey: string,
+    opts?: ListVersionsOptions,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<ProjectVersion[]>;
+  getVersionCounts(
+    versionId: string,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<VersionIssueCounts>;
+  getActivity(
+    scope: SearchIssuesInput['scope'],
+    opts?: GetActivityOptions,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<ActivityPage>;
   createIssue(input: CreateIssueInput, ctx?: CoreContext): Promise<Issue>;
 }
 
@@ -383,6 +419,121 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       }
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
       return profile.getCreateMeta(projectKey, issueTypeId, effectiveCtx);
+    },
+
+    async listVersions(
+      projectKey: string,
+      opts?: ListVersionsOptions,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<ProjectVersion[]> {
+      assertValidProjectKey(projectKey);
+      const status = opts?.status ?? 'all';
+      if (!['unreleased', 'released', 'archived', 'all'].includes(status)) {
+        throw new JiraBridgeError(
+          'validation',
+          'status must be one of unreleased, released, archived, all',
+        );
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      const versions = await profile.listVersions(projectKey, effectiveCtx);
+      const filtered = versions.filter((v) => {
+        if (status === 'unreleased') return !v.released && !v.archived;
+        if (status === 'released') return v.released && !v.archived;
+        if (status === 'archived') return v.archived;
+        return true;
+      });
+      return filtered.sort((a, b) => {
+        const dateA = a.releaseDate ?? a.startDate ?? '';
+        const dateB = b.releaseDate ?? b.startDate ?? '';
+        const byDate = dateB.localeCompare(dateA);
+        if (byDate !== 0) return byDate;
+        const byName = a.name.localeCompare(b.name);
+        return byName !== 0 ? byName : a.id.localeCompare(b.id);
+      });
+    },
+
+    async getVersionCounts(
+      versionId: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<VersionIssueCounts> {
+      if (typeof versionId !== 'string' || versionId.trim().length === 0) {
+        throw new JiraBridgeError('validation', 'versionId must be a non-empty string');
+      }
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getVersionCounts(versionId, effectiveCtx);
+    },
+
+    async getActivity(
+      scope: SearchIssuesInput['scope'],
+      opts?: GetActivityOptions,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<ActivityPage> {
+      const normalized = normalizeScope(scope);
+
+      const startAt = opts?.startAt ?? 0;
+      if (!Number.isInteger(startAt) || startAt < 0) {
+        throw new JiraBridgeError('validation', 'startAt must be a non-negative integer');
+      }
+
+      const maxIssues = opts?.maxIssues ?? DEFAULT_ACTIVITY_MAX_ISSUES;
+      if (!Number.isInteger(maxIssues) || maxIssues < 1 || maxIssues > MAX_ACTIVITY_MAX_ISSUES) {
+        throw new JiraBridgeError(
+          'validation',
+          `maxIssues must be an integer between 1 and ${MAX_ACTIVITY_MAX_ISSUES}`,
+        );
+      }
+
+      const maxEvents = opts?.maxEvents ?? DEFAULT_ACTIVITY_MAX_EVENTS;
+      if (!Number.isInteger(maxEvents) || maxEvents < 1 || maxEvents > MAX_ACTIVITY_MAX_EVENTS) {
+        throw new JiraBridgeError(
+          'validation',
+          `maxEvents must be an integer between 1 and ${MAX_ACTIVITY_MAX_EVENTS}`,
+        );
+      }
+
+      let types: ActivityEventType[] | undefined;
+      if (opts?.types !== undefined) {
+        if (!Array.isArray(opts.types) || opts.types.some((t) => !ACTIVITY_EVENT_TYPES.includes(t))) {
+          throw new JiraBridgeError(
+            'validation',
+            'types must be an array of created, change, comment',
+          );
+        }
+        types = [...new Set(opts.types)];
+      }
+
+      const baseJql = stripTrailingOrderBy(normalized.jql);
+      const activityJql = `${baseJql} ORDER BY updated DESC`.trim();
+
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      const batch = await profile.searchActivity(
+        { jql: activityJql, startAt, maxResults: maxIssues },
+        effectiveCtx,
+      );
+
+      let events = flattenActivityEvents(batch.items);
+      if (types !== undefined) {
+        const allowed = new Set(types);
+        events = events.filter((e) => allowed.has(e.type));
+      }
+      events = events.slice(0, maxEvents);
+
+      const nextStartAt = batch.startAt + batch.items.length;
+      const updatedTimes = batch.items
+        .map((issue) => issue.updated)
+        .filter((value) => typeof value === 'string' && value.length > 0)
+        .sort((a, b) => a.localeCompare(b));
+      const watermark = updatedTimes.length > 0 ? updatedTimes[0] : undefined;
+
+      return {
+        items: events,
+        nextStartAt,
+        ...(watermark !== undefined ? { watermark } : {}),
+        hasMore: batch.items.length > 0 && nextStartAt < batch.total,
+      };
     },
 
     async createIssue(_input: CreateIssueInput, _ctx?: CoreContext): Promise<Issue> {

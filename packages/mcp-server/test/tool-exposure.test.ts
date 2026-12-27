@@ -67,7 +67,8 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
       name: string;
       inputSchema: unknown;
     }>;
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(17);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(17);
     for (const t of tools) {
       expect(t.inputSchema).toEqual(TOOL_INPUT_SCHEMAS[t.name]);
     }
@@ -154,5 +155,110 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
     });
     expect(seenUrls).toHaveLength(2);
     expect(seenUrls[1]).toBe('https://jira-b.example.com/rest/api/2/issue/PROJ-1/assignee');
+  });
+
+  it('calls the three new version/activity tools and serializes ToolResult per contract', async () => {
+    const fetchMock = vi.fn<FetchLike>(async (u, init) => {
+      const url = String(u);
+      if (url.endsWith('/project/PROJ/versions')) {
+        return new Response(
+          JSON.stringify([
+            { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/relatedIssueCounts')) {
+        return new Response(JSON.stringify({ issuesFixedCount: 10, issuesAffectedCount: 12 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.includes('/unresolvedIssueCount')) {
+        return new Response(JSON.stringify({ count: 3 }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/search') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        expect(body.expand).toEqual(['changelog']);
+        expect(body.jql).toBe('project = "PROJ" ORDER BY updated DESC');
+        return new Response(
+          JSON.stringify({
+            startAt: 0,
+            maxResults: 15,
+            total: 1,
+            issues: [
+              {
+                key: 'PROJ-1',
+                fields: {
+                  summary: 'Demo',
+                  created: '2026-01-01T00:00:00.000+0000',
+                  updated: '2026-01-02T00:00:00.000+0000',
+                  comment: { comments: [] },
+                },
+                changelog: { histories: [] },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected Jira URL: ${url}`);
+    });
+
+    const { url, sessionId } = await setup(fetchMock);
+    const callTool = (id: number, name: string, args: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: ACCEPT_BOTH,
+          Authorization: 'Bearer tok',
+          'Mcp-Session-Id': sessionId,
+          'X-Jira-PAT': 'pat-live',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      }).then((r) => r.json());
+
+    const listRes = await callTool(20, 'jira_list_versions', {
+      projectKey: 'PROJ',
+      status: 'unreleased',
+    });
+    expect(listRes.result.isError).toBeUndefined();
+    expect(JSON.parse(listRes.result.content[0].text)).toEqual([
+      { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
+    ]);
+
+    const countsRes = await callTool(21, 'jira_get_version_counts', { versionId: '100' });
+    expect(JSON.parse(countsRes.result.content[0].text)).toEqual({
+      issuesFixedCount: 10,
+      issuesUnresolvedCount: 3,
+      issuesResolvedCount: 7,
+      issuesAffectedCount: 12,
+    });
+
+    const actRes = await callTool(22, 'jira_get_activity', {
+      scope: { projectKey: 'PROJ' },
+      maxIssues: 15,
+      types: ['created'],
+    });
+    const act = JSON.parse(actRes.result.content[0].text);
+    expect(act.items.map((e: { id: string }) => e.id)).toEqual(['created:PROJ-1']);
+    expect(act.nextStartAt).toBe(1);
+    expect(act.hasMore).toBe(false);
+
+    const badRes = await callTool(23, 'jira_get_activity', {
+      scope: { projectKey: 'PROJ' },
+      maxIssues: 31,
+    });
+    expect(badRes.result.isError).toBe(true);
+    expect(JSON.parse(badRes.result.content[0].text).code).toBe('validation');
   });
 });

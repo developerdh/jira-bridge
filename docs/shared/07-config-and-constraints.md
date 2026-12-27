@@ -26,7 +26,7 @@
 | C-01 | core 零 dsh/agent 依赖，依赖方向仅 `壳 → core` | `packages/core/package.json` 无壳依赖；壳不直接 import `@jira-bridge/core` 内部源码路径；CI 依赖方向硬检查 |
 | C-02 | core 不含工作区/分组/会话等壳概念 | core 源码与 DTO 中无 `workspaceId`、`sessionId`、`ctx.workspaceRegistry`；`requestScope` 为不透明值 |
 | C-03 | 三个 port 全可选；缺失不抛初始化异常，工具仍注册 | 部分注入/全不注入构造单测；调用返回 `capability_unavailable` |
-| C-04 | 工具注册首期全量，不设写工具默认关闭开关；dsh 壳将 core 14 工具注册进宿主工具运行时 | 注册策略默认 `mode:'all'`；保留 `allowlist` 切换接口；dsh 壳 host 从 core `ToolRegistry` 取 14 工具注册 |
+| C-04 | 工具注册首期全量，不设写工具默认关闭开关；dsh 壳将 core 17 工具注册进宿主工具运行时 | 注册策略默认 `mode:'all'`；保留 `allowlist` 切换接口；dsh 壳 host 从 core `ToolRegistry` 取 17 工具注册 |
 | C-05 | 未绑定工作区不查询、不展示 Issue 记录 | 无全局默认 JQL 回落；面板显示未绑定空态 |
 | C-06 | `projectKey` 与 `jql` 互斥且经 core 统一转义 | `normalizeScope` / `escapeJqlLiteral` 为唯一入口；非法 `projectKey` 固定拒绝 |
 | C-07 | 自定义字段不写死 `customfield_*` ID | 经 `/field` 映射解析；按 `schemaType` 归一化为自描述 `IssueFieldValue`；`fields` 动态白名单见 `core-contract.md` |

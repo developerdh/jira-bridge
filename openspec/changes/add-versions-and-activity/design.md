@@ -2,7 +2,7 @@
 
 ## Context
 
-`@jira-bridge/core@0.1.0` 已建立端口注入（C-01）、无工作区概念（C-02）、`JiraApiProfile` 版本隔离与 `ToolRegistry` 统一契约。本次变更面向 `0.2.0`，为下游 `dsh-jira-panel` 与 `@jira-bridge/mcp-server` 补充项目发布版本与近期活动流能力，继续保持 core 无状态、零壳层依赖的设计边界。
+`@jira-bridge/core@0.1.0` 已建立端口注入（C-01）、无工作区概念（C-02）、`JiraApiProfile` 版本隔离与 `ToolRegistry` 统一契约。本次变更面向 `0.1.1`，为下游 `dsh-jira-panel` 与 `@jira-bridge/mcp-server` 补充项目发布版本与近期活动流能力，继续保持 core 无状态、零壳层依赖的设计边界。
 
 ## Goals / Non-Goals
 

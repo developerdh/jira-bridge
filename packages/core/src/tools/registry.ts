@@ -1,4 +1,6 @@
 import type {
+  GetActivityOptions,
+  ListVersionsOptions,
   AssignIssueInput,
   CoreContext,
   JiraQueryScope,
@@ -214,6 +216,51 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
         services.getCreateMeta(
           args.projectKey as string,
           args.issueTypeId as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_list_versions',
+      'metadata',
+      'List project release versions with status filtering (unreleased, released, archived, all).',
+      ['metadata.versions'],
+      (args, ctx) =>
+        services.listVersions(
+          args.projectKey as string,
+          { ...(args.status !== undefined ? { status: args.status as ListVersionsOptions['status'] } : {}) },
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_version_counts',
+      'read',
+      'Get aggregated issue counts for a Jira version (fixed, unresolved, resolved, affected).',
+      ['metadata.versionCounts'],
+      (args, ctx) =>
+        services.getVersionCounts(
+          args.versionId as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_activity',
+      'read',
+      'Get recent activity events (created, change, comment) for a projectKey or JQL scope, ordered by updated DESC. Supports startAt (default 0), maxIssues (default 15, max 30), maxEvents (default 100, max 500) and types filtering; returns items, nextStartAt, watermark and hasMore.',
+      ['activity.read'],
+      (args, ctx) =>
+        services.getActivity(
+          args.scope as JiraQueryScope,
+          {
+            ...(args.startAt !== undefined ? { startAt: args.startAt as number } : {}),
+            ...(args.maxIssues !== undefined ? { maxIssues: args.maxIssues as number } : {}),
+            ...(args.maxEvents !== undefined ? { maxEvents: args.maxEvents as number } : {}),
+            ...(args.types !== undefined
+              ? { types: args.types as GetActivityOptions['types'] }
+              : {}),
+          },
           ctx,
           args.connection as string | undefined,
         ),

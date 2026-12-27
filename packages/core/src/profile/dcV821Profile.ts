@@ -1,4 +1,7 @@
 import type {
+  ActivityIssueRecord,
+  ActivitySearchPage,
+  ActivitySearchRequest,
   Comment,
   CoreContext,
   CreateMeta,
@@ -13,26 +16,32 @@ import type {
   NormalizedSearchRequest,
   Page,
   Project,
+  ProjectVersion,
   Status,
   Transition,
   User,
+  VersionIssueCounts,
 } from '../dto/types.js';
 import { JiraBridgeError } from '../errors/index.js';
 import { noopLogger, normalizeBaseUrl } from '../ports/index.js';
 import { jiraHttpRequest } from './httpClient.js';
 import {
+  ACTIVITY_MIN_FIELDS,
   DETAIL_BASE_FIELDS,
   LIST_BASE_FIELDS,
   dedupeStatuses,
+  normalizeActivityIssue,
   normalizeComment,
   normalizeFieldCatalogEntry,
   normalizeFieldMeta,
   normalizeIssue,
   normalizeIssueType,
   normalizeProject,
+  normalizeProjectVersion,
   normalizeStatus,
   normalizeTransition,
   normalizeUser,
+  normalizeVersionCounts,
   toPublicField,
   type FieldCatalogEntry,
 } from './normalizers.js';
@@ -359,6 +368,55 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
         issueTypeId: String(issueType.id ?? issueTypeId),
         fields,
       };
+    },
+
+    async listVersions(projectKey: string, ctx: CoreContext): Promise<ProjectVersion[]> {
+      const data = await request<unknown[]>(
+        'GET',
+        `/project/${encodeURIComponent(projectKey)}/versions`,
+        { ctx },
+      );
+      return Array.isArray(data) ? data.map((v) => normalizeProjectVersion(v)) : [];
+    },
+
+    async getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts> {
+      const encodedId = encodeURIComponent(versionId);
+      const [relatedRaw, unresolvedRaw] = await Promise.all([
+        request<unknown>('GET', `/version/${encodedId}/relatedIssueCounts`, { ctx }),
+        request<unknown>('GET', `/version/${encodedId}/unresolvedIssueCount`, { ctx }),
+      ]);
+      return normalizeVersionCounts(relatedRaw, unresolvedRaw);
+    },
+
+    async searchActivity(
+      req: ActivitySearchRequest,
+      ctx: CoreContext,
+    ): Promise<ActivitySearchPage> {
+      const effectiveTimeout = Math.min(MAX_SEARCH_TIMEOUT_MS, timeoutMs);
+      const data = await request<{
+        issues?: unknown[];
+        total?: number;
+        startAt?: number;
+        maxResults?: number;
+      }>('POST', '/search', {
+        body: {
+          jql: req.jql,
+          startAt: req.startAt,
+          maxResults: req.maxResults,
+          fields: [...ACTIVITY_MIN_FIELDS],
+          expand: ['changelog'],
+        },
+        timeoutMs: effectiveTimeout,
+        ctx,
+      });
+
+      const rawIssues = Array.isArray(data.issues) ? data.issues : [];
+      const items: ActivityIssueRecord[] = rawIssues.map(normalizeActivityIssue);
+      const startAt = typeof data.startAt === 'number' ? data.startAt : req.startAt;
+      const maxResults = typeof data.maxResults === 'number' ? data.maxResults : req.maxResults;
+      const total = typeof data.total === 'number' ? data.total : items.length;
+
+      return { items, total, startAt, maxResults };
     },
   };
 }

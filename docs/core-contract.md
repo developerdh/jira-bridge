@@ -1,6 +1,6 @@
 # @jira-bridge/core 对外契约
 
-本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。
+本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。当前版本 `0.1.1`。
 
 ## 连接与执行上下文
 
@@ -116,7 +116,7 @@ type ToolSelectionPolicy =
   | { mode: 'allowlist'; enabledTools: string[] };
 
 interface ToolRegistry {
-  list(): ToolDefinition[];                      // 全部 14 个定义（固定顺序）
+  list(): ToolDefinition[];                      // 全部 17 个定义（固定顺序）
   get(name: string): ToolDefinition | undefined;
   select(policy: ToolSelectionPolicy): ToolDefinition[];
 }
@@ -125,9 +125,24 @@ interface CoreOptions extends CorePorts {}       // 三个 port 均可省略
 
 interface JiraCore {
   tools: ToolRegistry;
-  // service 方法：searchIssues / getIssue / getComments / addComment / getTransitions /
-  // transitionIssue / assignIssue / searchUsers / getMyself / listProjects / listStatuses /
-  // listFields / listIssueTypes / getCreateMeta / createIssue(预留)
+  searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>>;
+  getIssue(key: string, fields?: string[], ctx?: CoreContext): Promise<Issue>;
+  getComments(key: string, ctx?: CoreContext): Promise<Comment[]>;
+  addComment(key: string, body: string, ctx?: CoreContext): Promise<Comment>;
+  getTransitions(key: string, ctx?: CoreContext): Promise<Transition[]>;
+  transitionIssue(key: string, transitionId: string, fields?: Record<string, unknown>, ctx?: CoreContext, comment?: string): Promise<void>;
+  assignIssue(key: string, input: AssignIssueInput, ctx?: CoreContext): Promise<void>;
+  searchUsers(query: string, maxResults?: number, ctx?: CoreContext): Promise<User[]>;
+  getMyself(ctx?: CoreContext): Promise<User>;
+  listProjects(ctx?: CoreContext): Promise<Project[]>;
+  listStatuses(projectKey?: string, ctx?: CoreContext): Promise<Status[]>;
+  listFields(ctx?: CoreContext): Promise<Field[]>;
+  listIssueTypes(ctx?: CoreContext): Promise<IssueType[]>;
+  getCreateMeta(projectKey: string, issueTypeId: string, ctx?: CoreContext): Promise<CreateMeta>;
+  listVersions(projectKey: string, opts?: ListVersionsOptions, ctx?: CoreContext): Promise<ProjectVersion[]>;
+  getVersionCounts(versionId: string, ctx?: CoreContext): Promise<VersionIssueCounts>;
+  getActivity(scope: JiraQueryScope, opts?: GetActivityOptions, ctx?: CoreContext): Promise<ActivityPage>;
+  createIssue(input: CreateIssueInput, ctx?: CoreContext): Promise<Issue>; // 仅预留，返回 capability_unavailable
 }
 
 function createJiraCore(options?: CoreOptions): JiraCore;
@@ -136,7 +151,9 @@ function createJiraCore(options?: CoreOptions): JiraCore;
 - `JiraBridgeError`：profile、query 校验与 service 层统一 `throw JiraBridgeError`；未知异常在抛出前归一化为 `internal`。
 - `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。成功返回前，对面向 AI/MCP 的工具输出正文统一执行高置信度敏感信息脱敏（私钥块、认证头、JWT、带密码连接串、主流平台固定前缀密钥、高确定性中英文键值密码/令牌及已知 PAT 明文，跳过元数据键与占位符）；core Service 能力层（`core.getIssue` 等）保留原文供面向用户的只读面板 UI 展示。
 - 壳只做包装：dsh 路由映射为统一信封；MCP 映射 `ok:false` 为 `isError: true` 的 text content block（含 `code`/`message`/`detail?`），`void` 结果映射为空文本 content block。
-- core 导出 `TOOL_INPUT_SCHEMAS: Record<string, JsonSchema>`，内容与下文 14 个工具的规范 Schema 一致，供两壳直接复用。
+- core 导出 `TOOL_INPUT_SCHEMAS: Record<string, JsonSchema>`，内容与下文 17 个工具的规范 Schema 一致，供两壳直接复用；`validateToolInput(toolName, input, schema)` 为共享的外部输入校验入口（支持 `enum` 等 JSON Schema 子集）。
+
+三个新增服务 `listVersions` / `getVersionCounts` / `getActivity` 为无状态纯只读方法：不持有跨请求缓存、翻批缓冲或工作区/会话概念（C-01、C-02）；同一 `CoreContext` 的连接解析、`boundBaseUrl` 校验与错误归一化规则与既有服务完全一致。
 
 ## Version Profile
 
@@ -158,10 +175,14 @@ interface JiraApiProfile {
   getFields(ctx: CoreContext): Promise<Field[]>;
   getIssueTypes(ctx: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx: CoreContext): Promise<CreateMeta>;
+  listVersions(projectKey: string, ctx: CoreContext): Promise<ProjectVersion[]>;
+  getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts>;
+  searchActivity(req: ActivitySearchRequest, ctx: CoreContext): Promise<ActivitySearchPage>;
 }
 ```
 
 - `dc-v8.21` 使用 `/rest/api/2`、`Authorization: Bearer <PAT>`、`POST /search`（`startAt`/`maxResults`/`total` 精确）。
+- 版本端点：`GET /rest/api/2/project/{projectIdOrKey}/versions` 与并发 `GET /rest/api/2/version/{id}/relatedIssueCounts` + `GET /rest/api/2/version/{id}/unresolvedIssueCount`；DC REST v2 的 `unresolvedIssueCount` 返回裸整数（同时兼容 `{ count }` 包装），`issuesResolvedCount = Math.max(0, issuesFixedCount - issuesUnresolvedCount)`。活动端点：`POST /rest/api/2/search`，固定 `expand: ["changelog"]`，最小系统字段集 `summary`、`status`、`issuetype`、`created`、`updated`、`creator`、`comment`，按 `ORDER BY updated DESC` 排序；搜索生效超时 `min(30000, connection.timeoutMs)`。
 - HTTP 客户端强制 `redirect: 'manual'`，禁止自动跨源重定向以防 PAT 泄露；遇到 3xx 跳转或非 JSON（如 `text/html` SSO 登录页）响应时，分别归一化为 `unauthorized`（跳转登录页/HTML 登录页）或带诊断细节的 `server-error`/`network`，不落入 `internal`。
 - Cloud v3 仅预留接口与配置位，首期不实装请求逻辑；选择未实装 profile 时返回 `capability_unavailable`，不发送 HTTP 请求。
 - 版本差异切面固定五项：认证、搜索/分页、富文本、用户标识、端点路径。
@@ -184,6 +205,16 @@ interface JiraApiProfile {
 | `Field` | `id: string`、`name: string`、`custom: boolean`、`schemaType?: string` |
 | `IssueType` | `id: string`、`name: string` |
 | `CreateMeta` | `projectKey: string`、`issueTypeId: string`、`fields: FieldMeta[]` |
+| `ProjectVersion` | `id: string`、`name: string`、`released: boolean`、`archived: boolean`、`overdue: boolean`、`description?: string`、`startDate?: string`、`releaseDate?: string`（可选字段缺失或空串时为 `undefined`） |
+| `VersionStatusFilter` | `'unreleased' \| 'released' \| 'archived' \| 'all'` |
+| `ListVersionsOptions` | `{ status?: VersionStatusFilter }`（默认 `'all'`） |
+| `VersionIssueCounts` | `issuesFixedCount: number`、`issuesUnresolvedCount: number`、`issuesResolvedCount: number`、`issuesAffectedCount: number` |
+| `ActivityEventType` | `'created' \| 'change' \| 'comment'` |
+| `ActivityChange` | `field: string`、`from?: string`、`to?: string`（优先取 Jira `fromString`/`toString`，缺失时回退 `from`/`to`） |
+| `ActivityEvent` | `id: string`、`type: ActivityEventType`、`issueKey: string`、`issueSummary: string`、`timestamp: string`（ISO 字符串）、`author?: User`，以及按类型提供的载荷：`created` 为 `fields?: string[]`（初始关注字段），`change` 为 `changes?: ActivityChange[]`，`comment` 为 `body?: string` |
+| `GetActivityOptions` | `{ startAt?: number; maxIssues?: number; maxEvents?: number; types?: ActivityEventType[] }` |
+| `ActivityPage` | `items: ActivityEvent[]`、`nextStartAt: number`、`watermark?: string`、`hasMore: boolean` |
+| `ActivityRawChangeItem` / `ActivityRawHistory` / `ActivityRawComment` / `ActivityIssueRecord` / `ActivitySearchRequest` / `ActivitySearchPage` | profile 层归一化后的活动原始记录类型（供自定义 profile 实现复用，不承载壳概念） |
 | `Page<T>` | `items: T[]`、`total: number`、`startAt: number`、`maxResults: number`、`hasMore: boolean`（`startAt + items.length < total`） |
 
 归一化规则：
@@ -206,6 +237,8 @@ interface JiraApiProfile {
 - 富文本字段 DC 归一化为 `wiki` 并保留原始文本；MCP 返回原始文本供 AI 消费，不做渲染。
 - `attachments` 仅含元数据与完整 `content` URL，不代理下载、不内联加载；`content` 若为相对路径由 profile 基于连接 `baseUrl` 归一化为绝对 URL。
 - `Transition.requiredFields` 仅含 `required === true` 的字段；`Transition.screenFields` 含全部屏幕字段元数据；`jira_transition_issue` 的 `fields` 字段 ID 必须命中 `screenFields`，否则返回 `validation`。
+- `listVersions` 过滤规则：`unreleased` 为 `!released && !archived`，`released` 为 `released && !archived`，`archived` 为 `archived`，`all` 为全部；稳定排序按 `releaseDate ?? startDate ?? ''` 降序，同值按 `name` 升序，再按 `id` 升序。
+- `getVersionCounts` 并发聚合两个计数端点，任一端点失败直接向上抛出归一化后的 `JiraBridgeError`（如 `not-found` / `forbidden`），不返回残缺计数。`versionId` 为空白字符串时抛出 `validation` 且不发请求。
 
 ## 查询范围与安全
 
@@ -223,6 +256,17 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 - `maxResults` 默认 30、最大 100；`startAt` 默认 0；`Page.hasMore = startAt + items.length < total`；搜索请求生效超时 = `min(30000, connection.timeoutMs)`；其余 Jira 请求使用 `connection.timeoutMs`；超时统一归一化为 `network`。
 - core 不改写用户 JQL 排序；查询结果始终受 Jira 自身权限约束。
 
+### 版本与活动查询语义（0.1.1）
+
+- `listVersions(projectKey, opts?, ctx?)`：`projectKey` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`，否则抛出 `validation` 且不发请求；`opts.status` 仅接受 `VersionStatusFilter` 四值。
+- `getVersionCounts(versionId, ctx?)`：`versionId` 须为非空白字符串，否则抛出 `validation` 且不发请求；404 透传为 `not-found`。
+- `getActivity(scope, opts?, ctx?)`：复用 `normalizeScope` 校验 `scope`；若用户 JQL 含尾部 `ORDER BY`（不解析引号内文本），剥离后统一追加 `ORDER BY updated DESC`。分页参数：`startAt` 默认 0 且须为非负整数；`maxIssues` 默认 15、范围 1~30；`maxEvents` 默认 100、范围 1~500；`types` 可选，元素仅允许 `created`/`change`/`comment`。越界或非法参数抛出 `validation` 且不发请求。
+- 活动事件稳定 ID：`created:<issueKey>`、`history:<issueKey>:<historyId>`、`comment:<issueKey>:<commentId>`。同一 `historyId` 下多个关注字段改动聚合为单条 `change` 事件；与 Issue `created` 同时间戳的创建历史并入 `created` 事件的 `fields`，不重复产出 `change` 事件。
+- 关注字段固定为 `status`、`assignee`、`Fix Version`、`priority`、`resolution`、`summary`、`description`（按 Jira `fieldId` 或 `field` 名称归一化识别），忽略 Rank 等内部排序与未列字段噪音。
+- 事件按 `timestamp` 降序、同时间戳按 `id` 降序排序，并按 `id` 去重；先按 `types` 过滤，再按 `maxEvents` 截断。
+- `ActivityPage.nextStartAt = startAt + 本批 Issue 数`；`watermark` 为本批最旧 Issue 的 `updated`（ISO 字符串，空批省略）；`hasMore = 本批 Issue 数 > 0 && nextStartAt < total`，反映 Issue 分批是否还有后续批次，不受 `maxEvents` 截断影响。core 不维护跨请求水位缓冲，连续无缝翻页由调用方自行管理。
+- 单 Issue 内联评论受 Jira 实例配置限制时不发起 N+1 评论翻页请求；完整评论由既有 `getComments` 加载。
+
 ## 错误码
 
 结构 `{ code, message, detail? }`；用户文案与诊断细节分离，不含凭据内容；`X-Jira-PAT` 与 token 不进入日志、错误 `message`/`detail`。
@@ -239,7 +283,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `network` | 连接失败或超时 |
 | `internal` | 未分类内部异常的兜底码 |
 
-## 工具清单（首期唯一全集，14 个）
+## 工具清单（唯一全集，17 个）
 
 所有工具统一支持可选 `connection?: string`（`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`）；`ToolDefinition.inputSchema` 与下文规范 JSON Schema 完全一致。
 
@@ -259,6 +303,9 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `jira_list_fields` | metadata | `connection?` | `Field[]` |
 | `jira_list_issuetypes` | metadata | `connection?` | `IssueType[]` |
 | `jira_get_createmeta` | metadata | `projectKey: string`、`issueTypeId: string`、`connection?` | `CreateMeta` |
+| `jira_list_versions` | metadata | `projectKey: string`、`status?`（`unreleased` / `released` / `archived` / `all`，默认 `all`）、`connection?` | `ProjectVersion[]` |
+| `jira_get_version_counts` | read | `versionId: string`、`connection?` | `VersionIssueCounts` |
+| `jira_get_activity` | read | `scope: JiraQueryScope`、`startAt?`（默认 0）、`maxIssues?`（默认 15，1~30）、`maxEvents?`（默认 100，1~500）、`types?`（`ActivityEventType[]`）、`connection?` | `ActivityPage` |
 
 ### 工具输入 JSON Schema（规范定义）
 
@@ -370,6 +417,37 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
     "properties": {
       "projectKey": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
       "issueTypeId": { "type": "string", "minLength": 1 },
+      "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
+    }
+  },
+  "jira_list_versions": {
+    "type": "object", "additionalProperties": false, "required": ["projectKey"],
+    "properties": {
+      "projectKey": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
+      "status": { "type": "string", "enum": ["unreleased", "released", "archived", "all"], "default": "all" },
+      "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
+    }
+  },
+  "jira_get_version_counts": {
+    "type": "object", "additionalProperties": false, "required": ["versionId"],
+    "properties": {
+      "versionId": { "type": "string", "minLength": 1 },
+      "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
+    }
+  },
+  "jira_get_activity": {
+    "type": "object", "additionalProperties": false, "required": ["scope"],
+    "properties": {
+      "scope": { "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["projectKey"],
+          "properties": { "projectKey": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" } } },
+        { "type": "object", "additionalProperties": false, "required": ["jql"],
+          "properties": { "jql": { "type": "string", "minLength": 1, "maxLength": 4096 } } }
+      ] },
+      "startAt": { "type": "integer", "minimum": 0, "default": 0 },
+      "maxIssues": { "type": "integer", "minimum": 1, "maximum": 30, "default": 15 },
+      "maxEvents": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 },
+      "types": { "type": "array", "items": { "type": "string", "enum": ["created", "change", "comment"] }, "uniqueItems": true },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   }

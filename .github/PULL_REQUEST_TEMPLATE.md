@@ -8,7 +8,7 @@
 
 ## 影响面
 
-- [ ] `@jira-bridge/core`（REST 客户端 / DTO / 14 工具 / Ports）
+- [ ] `@jira-bridge/core`（REST 客户端 / DTO / 17 工具 / Ports）
 - [ ] `@jira-bridge/mcp-server`（Streamable HTTP / 会话 / 鉴权 / CORS）
 - [ ] 对外契约（`docs/core-contract.md` / `docs/shared/07-config-and-constraints.md`）
 - [ ] 文档（`docs/*`、README、CHANGELOG）

@@ -85,3 +85,37 @@ export function assertValidProjectKey(projectKey: unknown): asserts projectKey i
     );
   }
 }
+
+/**
+ * Removes a trailing `ORDER BY ...` clause from a JQL string without touching
+ * quoted literals. Used by `getActivity` to enforce `ORDER BY updated DESC`.
+ */
+export function stripTrailingOrderBy(jql: string): string {
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < jql.length; i++) {
+    const ch = jql[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote !== null && ch === '\\') {
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === 'O' || ch === 'o') {
+      if (/^order\s+by\b/i.test(jql.slice(i))) {
+        return jql.slice(0, i).trimEnd();
+      }
+    }
+  }
+  return jql.trimEnd();
+}
