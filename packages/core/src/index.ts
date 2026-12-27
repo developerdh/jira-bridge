@@ -3,6 +3,16 @@ import { createJiraServices } from './services/jiraServices.js';
 import { buildCoreToolDefinitions, createToolRegistry } from './tools/registry.js';
 
 export type {
+  ActivityChange,
+  ActivityEvent,
+  ActivityEventType,
+  ActivityIssueRecord,
+  ActivityPage,
+  ActivityRawChangeItem,
+  ActivityRawComment,
+  ActivityRawHistory,
+  ActivitySearchPage,
+  ActivitySearchRequest,
   AssignIssueInput,
   Attachment,
   Comment,
@@ -18,6 +28,7 @@ export type {
   Field,
   FieldMeta,
   FieldOption,
+  GetActivityOptions,
   Issue,
   IssueFieldValue,
   IssueType,
@@ -28,11 +39,14 @@ export type {
   JiraCredential,
   JiraQueryScope,
   JsonSchema,
+  ListVersionsOptions,
+  ListVersionsRequest,
   Logger,
   NormalizedSearchRequest,
   Page,
   Priority,
   Project,
+  ProjectVersion,
   SearchIssuesInput,
   Status,
   ToolDefinition,
@@ -42,6 +56,8 @@ export type {
   ToolSelectionPolicy,
   Transition,
   User,
+  VersionIssueCounts,
+  VersionStatusFilter,
 } from './dto/types.js';
 
 export { JiraBridgeError, sanitizeSecret, toJiraBridgeError, toToolResultError } from './errors/index.js';
@@ -58,9 +74,13 @@ export {
 } from './ports/index.js';
 export {
   DETAIL_BASE_FIELDS,
+  ACTIVITY_MIN_FIELDS,
   EXTENDED_SYSTEM_FIELDS,
   LEXORANK_CUSTOM_TYPE,
   LIST_BASE_FIELDS,
+  normalizeActivityIssue,
+  normalizeProjectVersion,
+  normalizeVersionCounts,
   dedupeStatuses,
   isSupportedTransitionFieldType,
   normalizeAttachment,
@@ -72,13 +92,33 @@ export {
   normalizeTransition,
   normalizeUser,
 } from './profile/normalizers.js';
-export { createDcV821Profile, MAX_COMMENTS_LIMIT, MAX_SEARCH_TIMEOUT_MS } from './profile/dcV821Profile.js';
+export {
+  ACTIVITY_EVENT_TYPES,
+  ACTIVITY_FOCUS_FIELDS,
+  DEFAULT_ACTIVITY_MAX_EVENTS,
+  DEFAULT_ACTIVITY_MAX_ISSUES,
+  MAX_ACTIVITY_MAX_EVENTS,
+  MAX_ACTIVITY_MAX_ISSUES,
+  flattenActivityEvents,
+} from './services/activity.js';
+export {
+  DEFAULT_VERSIONS_MAX_RESULTS,
+  MAX_VERSIONS_MAX_RESULTS,
+} from './services/jiraServices.js';
+export {
+  createDcV821Profile,
+  MAX_COMMENTS_LIMIT,
+  MAX_SEARCH_TIMEOUT_MS,
+  MAX_VERSION_SCAN_PAGES,
+  VERSION_SCAN_PAGE_SIZE,
+} from './profile/dcV821Profile.js';
 export {
   ISSUE_KEY_REGEX,
   MAX_JQL_LENGTH,
   PROJECT_KEY_REGEX,
   escapeJqlLiteral,
   normalizeScope,
+  stripTrailingOrderBy,
 } from './query/scope.js';
 export { DEFAULT_FIELD_CACHE_TTL_MS, FieldCatalogCache } from './query/fieldCache.js';
 export { TOOL_INPUT_SCHEMAS } from './tools/schemas.js';
@@ -112,6 +152,9 @@ export function createJiraCore(options: CoreOptions = {}): JiraCore {
     listIssueTypes: (ctx) => services.listIssueTypes(ctx),
     getCreateMeta: (projectKey, issueTypeId, ctx) =>
       services.getCreateMeta(projectKey, issueTypeId, ctx),
+    listVersions: (projectKey, opts, ctx) => services.listVersions(projectKey, opts, ctx),
+    getVersionCounts: (versionId, ctx) => services.getVersionCounts(versionId, ctx),
+    getActivity: (scope, opts, ctx) => services.getActivity(scope, opts, ctx),
     createIssue: (input, ctx) => services.createIssue(input, ctx),
   };
 }

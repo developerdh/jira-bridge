@@ -13,6 +13,11 @@ function validateNode(value: unknown, schema: JsonSchema, path: string): string[
     return errors;
   }
 
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+    errors.push(`${path}: must be one of ${JSON.stringify(schema.enum)}`);
+    return errors;
+  }
+
   if (typeof schema.type === 'string') {
     switch (schema.type) {
       case 'object':

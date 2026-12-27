@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TOOL_INPUT_SCHEMAS, createJiraCore, type FetchLike } from '../src/index.js';
 
-const EXPECTED_14_TOOLS = [
+const EXPECTED_17_TOOLS = [
   'jira_search_issues',
   'jira_get_issue',
   'jira_get_comments',
@@ -16,13 +16,17 @@ const EXPECTED_14_TOOLS = [
   'jira_list_fields',
   'jira_list_issuetypes',
   'jira_get_createmeta',
+  'jira_list_versions',
+  'jira_get_version_counts',
+  'jira_get_activity',
 ];
 
-describe('tool registry, 14 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)', () => {
-  it('registers exactly 14 tools with canonical schemas and optional connection', () => {
+describe('tool registry, 17 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)', () => {
+  it('registers exactly 17 tools with canonical schemas and optional connection', () => {
     const core = createJiraCore();
     const all = core.tools.list();
-    expect(all.map((t) => t.name)).toEqual(EXPECTED_14_TOOLS);
+    expect(all.map((t) => t.name)).toEqual(EXPECTED_17_TOOLS);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(17);
 
     for (const def of all) {
       expect(def.requiredCapabilities).toEqual(['credentials']);
@@ -37,7 +41,7 @@ describe('tool registry, 14 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)',
   it('switches between all and allowlist policies without mutating definitions', () => {
     const core = createJiraCore();
     const all = core.tools.select({ mode: 'all' });
-    expect(all).toHaveLength(14);
+    expect(all).toHaveLength(17);
 
     const subset = core.tools.select({
       mode: 'allowlist',

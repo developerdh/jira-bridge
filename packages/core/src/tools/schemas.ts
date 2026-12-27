@@ -169,4 +169,66 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
       connection: CONNECTION_PROP,
     },
   },
+  jira_list_versions: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['projectKey'],
+    properties: {
+      projectKey: PROJECT_KEY_PROP,
+      status: {
+        type: 'string',
+        enum: ['unreleased', 'released', 'archived', 'all'],
+        default: 'all',
+      },
+      startAt: { type: 'integer', minimum: 0, default: 0 },
+      maxResults: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        default: 20,
+      },
+      connection: CONNECTION_PROP,
+    },
+  },
+  jira_get_version_counts: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['versionId'],
+    properties: {
+      versionId: { type: 'string', minLength: 1 },
+      connection: CONNECTION_PROP,
+    },
+  },
+  jira_get_activity: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['scope'],
+    properties: {
+      scope: {
+        oneOf: [
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['projectKey'],
+            properties: { projectKey: PROJECT_KEY_PROP },
+          },
+          {
+            type: 'object',
+            additionalProperties: false,
+            required: ['jql'],
+            properties: { jql: { type: 'string', minLength: 1, maxLength: 4096 } },
+          },
+        ],
+      },
+      startAt: { type: 'integer', minimum: 0, default: 0 },
+      maxIssues: { type: 'integer', minimum: 1, maximum: 30, default: 15 },
+      maxEvents: { type: 'integer', minimum: 1, maximum: 500, default: 100 },
+      types: {
+        type: 'array',
+        items: { type: 'string', enum: ['created', 'change', 'comment'] },
+        uniqueItems: true,
+      },
+      connection: CONNECTION_PROP,
+    },
+  },
 };

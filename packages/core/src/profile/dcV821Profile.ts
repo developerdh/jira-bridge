@@ -1,4 +1,7 @@
 import type {
+  ActivityIssueRecord,
+  ActivitySearchPage,
+  ActivitySearchRequest,
   Comment,
   CoreContext,
   CreateMeta,
@@ -9,37 +12,63 @@ import type {
   JiraApiProfile,
   JiraConnectionConfig,
   JiraCredential,
+  ListVersionsRequest,
   Logger,
   NormalizedSearchRequest,
   Page,
   Project,
+  ProjectVersion,
   Status,
   Transition,
   User,
+  VersionIssueCounts,
+  VersionStatusFilter,
 } from '../dto/types.js';
 import { JiraBridgeError } from '../errors/index.js';
 import { noopLogger, normalizeBaseUrl } from '../ports/index.js';
 import { jiraHttpRequest } from './httpClient.js';
 import {
+  ACTIVITY_MIN_FIELDS,
   DETAIL_BASE_FIELDS,
   LIST_BASE_FIELDS,
   dedupeStatuses,
+  normalizeActivityIssue,
   normalizeComment,
   normalizeFieldCatalogEntry,
   normalizeFieldMeta,
   normalizeIssue,
   normalizeIssueType,
   normalizeProject,
+  normalizeProjectVersion,
   normalizeStatus,
   normalizeTransition,
   normalizeUser,
+  normalizeVersionCounts,
   toPublicField,
   type FieldCatalogEntry,
 } from './normalizers.js';
 
 export const MAX_COMMENTS_LIMIT = 200;
 export const MAX_SEARCH_TIMEOUT_MS = 30000;
+export const VERSION_SCAN_PAGE_SIZE = 50;
+export const MAX_VERSION_SCAN_PAGES = 50;
 const COMMENTS_PAGE_SIZE = 100;
+
+function matchesVersionStatus(v: ProjectVersion, status: VersionStatusFilter): boolean {
+  if (status === 'unreleased') return !v.released && !v.archived;
+  if (status === 'released') return v.released && !v.archived;
+  if (status === 'archived') return v.archived;
+  return true;
+}
+
+function compareProjectVersions(a: ProjectVersion, b: ProjectVersion): number {
+  const dateA = a.releaseDate ?? a.startDate ?? '';
+  const dateB = b.releaseDate ?? b.startDate ?? '';
+  const byDate = dateB.localeCompare(dateA);
+  if (byDate !== 0) return byDate;
+  const byName = a.name.localeCompare(b.name);
+  return byName !== 0 ? byName : a.id.localeCompare(b.id);
+}
 
 export interface DcV821ProfileOptions {
   connection: JiraConnectionConfig;
@@ -359,6 +388,115 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
         issueTypeId: String(issueType.id ?? issueTypeId),
         fields,
       };
+    },
+
+    async listVersions(
+      req: ListVersionsRequest,
+      ctx: CoreContext,
+    ): Promise<Page<ProjectVersion>> {
+      const encodedKey = encodeURIComponent(req.projectKey);
+
+      const fetchVersionPage = async (startAt: number, maxResults: number) => {
+        const data = await request<{
+          values?: unknown[];
+          startAt?: number;
+          maxResults?: number;
+          total?: number;
+          isLast?: boolean;
+        }>(
+          'GET',
+          `/project/${encodedKey}/version?startAt=${startAt}&maxResults=${maxResults}&orderBy=-releaseDate`,
+          { ctx },
+        );
+        const rawValues = Array.isArray(data?.values) ? data.values : [];
+        const items = rawValues.map((v) => normalizeProjectVersion(v));
+        const pageStartAt = typeof data?.startAt === 'number' ? data.startAt : startAt;
+        const pageMaxResults = typeof data?.maxResults === 'number' ? data.maxResults : maxResults;
+        const pageTotal = typeof data?.total === 'number' ? data.total : pageStartAt + items.length;
+        const isLast = typeof data?.isLast === 'boolean' ? data.isLast : undefined;
+        return { items, startAt: pageStartAt, maxResults: pageMaxResults, total: pageTotal, isLast };
+      };
+
+      // DC v8.21 /project/{key}/version supports startAt/maxResults/orderBy natively when status='all'
+      if (req.status === 'all') {
+        const page = await fetchVersionPage(req.startAt, req.maxResults);
+        const hasMore =
+          typeof page.isLast === 'boolean'
+            ? !page.isLast && page.startAt + page.items.length < page.total
+            : page.startAt + page.items.length < page.total;
+        return {
+          items: page.items,
+          total: page.total,
+          startAt: page.startAt,
+          maxResults: page.maxResults,
+          hasMore,
+        };
+      }
+
+      // DC v8.21 does not support server-side ?status= filtering on /project/{key}/version:
+      // scan paginated batches via /version, filter by status, stable-sort, and slice the requested page.
+      const collected: ProjectVersion[] = [];
+      let cursor = 0;
+      for (let pageIdx = 0; pageIdx < MAX_VERSION_SCAN_PAGES; pageIdx++) {
+        const page = await fetchVersionPage(cursor, VERSION_SCAN_PAGE_SIZE);
+        collected.push(...page.items);
+        cursor += page.items.length;
+        if (page.items.length === 0 || page.isLast === true || cursor >= page.total) {
+          break;
+        }
+      }
+
+      const filtered = collected
+        .filter((v) => matchesVersionStatus(v, req.status))
+        .sort(compareProjectVersions);
+      const items = filtered.slice(req.startAt, req.startAt + req.maxResults);
+      return {
+        items,
+        total: filtered.length,
+        startAt: req.startAt,
+        maxResults: req.maxResults,
+        hasMore: req.startAt + items.length < filtered.length,
+      };
+    },
+
+    async getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts> {
+      const encodedId = encodeURIComponent(versionId);
+      const [relatedRaw, unresolvedRaw] = await Promise.all([
+        request<unknown>('GET', `/version/${encodedId}/relatedIssueCounts`, { ctx }),
+        request<unknown>('GET', `/version/${encodedId}/unresolvedIssueCount`, { ctx }),
+      ]);
+      return normalizeVersionCounts(relatedRaw, unresolvedRaw);
+    },
+
+    async searchActivity(
+      req: ActivitySearchRequest,
+      ctx: CoreContext,
+    ): Promise<ActivitySearchPage> {
+      const effectiveTimeout = Math.min(MAX_SEARCH_TIMEOUT_MS, timeoutMs);
+      const data = await request<{
+        issues?: unknown[];
+        total?: number;
+        startAt?: number;
+        maxResults?: number;
+      }>('POST', '/search', {
+        body: {
+          jql: req.jql,
+          startAt: req.startAt,
+          maxResults: req.maxResults,
+          fields: [...ACTIVITY_MIN_FIELDS],
+          expand: ['changelog'],
+        },
+        timeoutMs: effectiveTimeout,
+        ctx,
+      });
+
+      const rawIssues = Array.isArray(data.issues) ? data.issues : [];
+      const items: ActivityIssueRecord[] = rawIssues.map(normalizeActivityIssue);
+      const startAt = typeof data.startAt === 'number' ? data.startAt : req.startAt;
+      const maxResults = typeof data.maxResults === 'number' ? data.maxResults : req.maxResults;
+      const total = typeof data.total === 'number' ? data.total : items.length;
+
+      return { items, total, startAt, maxResults };
     },
   };
 }

@@ -85,7 +85,7 @@
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--green)"></span>host 层</div>
       <div class="item"><b>host routes</b>：<span class="mono">/jira/api</span> 统一信封，callApi 通道</div>
-      <div class="item"><b>工具注册</b>：core 14 工具注册进宿主运行时 + 3 个绑定工具（<span class="mono">jira_panel_bind</span> / <span class="mono">jira_panel_get_binding</span> / <span class="mono">jira_panel_unbind</span>）</div>
+      <div class="item"><b>工具注册</b>：core 17 工具注册进宿主运行时 + 3 个绑定工具（<span class="mono">jira_panel_bind</span> / <span class="mono">jira_panel_get_binding</span> / <span class="mono">jira_panel_unbind</span>）</div>
       <div class="item"><b>port 实现</b>：CredentialsProvider / ConfigStore / Logger</div>
     </div>
     <div class="box">
@@ -145,7 +145,7 @@
     <div class="box">
       <div class="box-title"><span class="dot" style="background:var(--purple)"></span>tools 注册模型</div>
       <div class="item"><span class="mono">ToolDefinition</span>(name / group / inputSchema / requiredCapabilities / requiredProfileFeatures / execute) · <span class="mono">ToolRegistry</span> · <span class="mono">ToolSelectionPolicy</span>(<span class="mono">all | allowlist</span>)</div>
-      <div class="item">首期全量注册；14 工具规范 JSON Schema 随契约；写工具为评论、流转、指派；错误由 execute 统一转为 <span class="mono">ToolResult</span></div>
+      <div class="item">首期全量注册；17 工具规范 JSON Schema 随契约；写工具为评论、流转、指派；错误由 execute 统一转为 <span class="mono">ToolResult</span></div>
     </div>
     <div class="note">core 无配置文件、无工作区/分组/会话概念、无 dsh/MCP SDK 依赖；只导出类型、service、tool 定义与 port 接口供壳调用</div>
   </section>
@@ -210,7 +210,7 @@
   <div><b>C-01</b>core 零 dsh/agent 依赖，CI 校验依赖方向</div>
   <div><b>C-02</b>core 不含工作区/分组/会话概念</div>
   <div><b>C-03</b>三个 port 全可选，缺失不抛初始化异常</div>
-  <div><b>C-04</b>工具首期全量注册；dsh 注册 core 14 工具进宿主</div>
+  <div><b>C-04</b>工具首期全量注册；dsh 注册 core 17 工具进宿主</div>
   <div><b>C-05</b>未绑定工作区不查询、不展示记录</div>
   <div><b>C-06</b>projectKey 与 jql 互斥，经 core 统一转义</div>
   <div><b>C-07</b>自定义字段经 /field 映射，不写死 customfield_*</div>

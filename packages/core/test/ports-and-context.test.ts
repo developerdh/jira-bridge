@@ -32,9 +32,9 @@ function makeConfigStore(defaultName?: string): ConfigStore {
 }
 
 describe('ports, context priority, degradation & boundBaseUrl (Tasks 3.1 ~ 3.4)', () => {
-  it('constructs with empty ports without throwing and still registers all 14 tools', async () => {
+  it('constructs with empty ports without throwing and still registers all 17 tools', async () => {
     const core = createJiraCore();
-    expect(core.tools.list()).toHaveLength(14);
+    expect(core.tools.list()).toHaveLength(17);
 
     const res = await core.tools.get('jira_get_myself')!.execute({});
     expect(res).toEqual({
@@ -43,9 +43,9 @@ describe('ports, context priority, degradation & boundBaseUrl (Tasks 3.1 ~ 3.4)'
     });
   });
 
-  it('returns capability_unavailable when credentials port is missing while tools/list stays 14', async () => {
+  it('returns capability_unavailable when credentials port is missing while tools/list stays 17', async () => {
     const core = createJiraCore({ config: makeConfigStore('conn-a') });
-    expect(core.tools.list()).toHaveLength(14);
+    expect(core.tools.list()).toHaveLength(17);
 
     const res = await core.tools.get('jira_list_projects')!.execute({});
     expect(res.ok).toBe(false);

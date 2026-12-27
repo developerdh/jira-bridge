@@ -21,7 +21,7 @@
 - 数据源：直连 Jira REST API。首期实装 Data Center v8.21.0（REST v2）；Cloud v3 仅预留 profile 接口与配置位。
 - 能力：JQL 搜索、Issue 详情与评论、依赖查询闭环、添加评论、带必填字段（含本地 schema 前置校验）的状态流转、指派。
 - 界面：dsh 侧边栏页签式面板，按工作区绑定展示 Issue 列表、详情只读展示与跳转 Jira 页面；配置页与面板内均可维护绑定。写操作由 AI agent 经 core 工具完成。
-- 入口：dsh 插件工具（host 将 core 14 个工具注册进宿主工具运行时）+ 选装 MCP server（Streamable HTTP，每请求携带 `X-Jira-PAT`）；工具定义归 core，外壳只做注册映射。
+- 入口：dsh 插件工具（host 将 core 17 个工具注册进宿主工具运行时）+ 选装 MCP server（Streamable HTTP，每请求携带 `X-Jira-PAT`）；工具定义归 core，外壳只做注册映射。
 
 ## 非目标
 

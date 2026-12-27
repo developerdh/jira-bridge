@@ -1,6 +1,6 @@
 {
   "name": "@jira-bridge/mcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Optional Streamable HTTP MCP server for @jira-bridge/core",
   "license": "MIT",
   "author": "developerdh <xiaod_cy@126.com>",
@@ -46,6 +46,6 @@
     "test": "vitest run --root ../.. packages/mcp-server/test"
   },
   "dependencies": {
-    "@jira-bridge/core": "workspace:0.1.0"
+    "@jira-bridge/core": "workspace:0.1.1"
   }
 }

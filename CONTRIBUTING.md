@@ -28,7 +28,7 @@ pnpm install
 
 ```
 packages/
-├─ core/             # @jira-bridge/core：Jira REST 客户端、DTO 归一化、14 工具、Ports 与安全脱敏
+├─ core/             # @jira-bridge/core：Jira REST 客户端、DTO 归一化、17 工具、Ports 与安全脱敏
 └─ mcp-server/       # @jira-bridge/mcp-server：Streamable HTTP MCP 服务端、会话与两层鉴权
 scripts/             # 依赖边界检查（check-boundary.mjs）与 prepack 契约同步脚本
 docs/
@@ -71,5 +71,5 @@ docs: 补充 mcp-server 非回环模式鉴权示例
 1. 更新 `CHANGELOG.md`（将 `[Unreleased]` 归档为 `## [x.y.z] - YYYY-MM-DD`）；
 2. 同步更新 `packages/core/package.json`（及需要同步发版的 `packages/mcp-server/package.json`）的版本号；
 3. 运行 `pnpm verify:all`，确认 `packages/core` 根目录的 `core-contract.md` 与 `07-config-and-constraints.md` 已由 `prepack-core.mjs` 更新，两个子包均含 `LICENSE`、`README.md` 且 `publishConfig.access` 为 `public`；
-4. 提交发布变更、打 tag 并推送；确认发布账号具备 `@jira-bridge` scope 权限后，在 `packages/core` 执行 `pnpm publish --access public`，再在 `packages/mcp-server` 执行 `pnpm publish --access public`（`pnpm publish` 会将 `workspace:0.1.0` 重写为精确版本 `0.1.0`）；
+4. 提交发布变更、打 tag 并推送；确认发布账号具备 `@jira-bridge` scope 权限后，在 `packages/core` 执行 `pnpm publish --access public`，再在 `packages/mcp-server` 执行 `pnpm publish --access public`（`pnpm publish` 会将 `workspace:0.1.1` 重写为精确版本 `0.1.1`）；
 5. 最后在下游 `dsh-jira-panel` 执行 `pnpm install --lockfile-only` 刷新锁文件、运行 `pnpm verify` 并发布插件。

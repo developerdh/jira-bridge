@@ -89,5 +89,5 @@ interface McpSession {
 
 ### 工具映射与结果序列化
 
-- `tools/list` 返回 core `ToolRegistry` 中 14 个核心定义经 `ToolSelectionPolicy` 过滤后的工具集（默认全量 14 个），`name`、`description`、`inputSchema`（规范 JSON Schema）与 `core-contract.md` 一致。
+- `tools/list` 返回 core `ToolRegistry` 中 17 个核心定义经 `ToolSelectionPolicy` 过滤后的工具集（默认全量 17 个），`name`、`description`、`inputSchema`（规范 JSON Schema）与 `core-contract.md` 一致。
 - `tools/call` 参数 `{ name, arguments }`；成功结果映射为内容块，`void` 结果映射为空文本 content block；core `ToolResult.ok === false` 映射为 `isError: true` 的 text content block（含 `code`、`message`、`detail?`），错误码见 `core-contract.md`；MCP 层不重复分类异常。

@@ -2,7 +2,7 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](../../LICENSE)
 
-基于 [`@jira-bridge/core`](../core/README.md) 的选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），暴露 14 个 Jira Data Center 工具，支持 `all` / `allowlist` 工具策略、强制 `Mcp-Session-Id` 会话管理与两层鉴权。
+基于 [`@jira-bridge/core`](../core/README.md) 的选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），暴露 17 个 Jira Data Center 工具，支持 `all` / `allowlist` 工具策略、强制 `Mcp-Session-Id` 会话管理与两层鉴权。
 
 ## 安装
 

@@ -204,6 +204,120 @@ export interface CreateMeta {
   fields: FieldMeta[];
 }
 
+export interface ProjectVersion {
+  id: string;
+  name: string;
+  released: boolean;
+  archived: boolean;
+  overdue: boolean;
+  description?: string;
+  startDate?: string;
+  releaseDate?: string;
+}
+
+export type VersionStatusFilter = 'unreleased' | 'released' | 'archived' | 'all';
+
+export interface ListVersionsOptions {
+  status?: VersionStatusFilter;
+  startAt?: number;
+  maxResults?: number;
+}
+
+export interface ListVersionsRequest {
+  projectKey: string;
+  status: VersionStatusFilter;
+  startAt: number;
+  maxResults: number;
+}
+
+export interface VersionIssueCounts {
+  issuesFixedCount: number;
+  issuesUnresolvedCount: number;
+  issuesResolvedCount: number;
+  issuesAffectedCount: number;
+}
+
+export type ActivityEventType = 'created' | 'change' | 'comment';
+
+export interface ActivityChange {
+  field: string;
+  from?: string;
+  to?: string;
+}
+
+export interface ActivityEvent {
+  id: string;
+  type: ActivityEventType;
+  issueKey: string;
+  issueSummary: string;
+  timestamp: string;
+  author?: User;
+  fields?: string[];
+  changes?: ActivityChange[];
+  body?: string;
+}
+
+export interface GetActivityOptions {
+  startAt?: number;
+  maxIssues?: number;
+  maxEvents?: number;
+  types?: ActivityEventType[];
+}
+
+export interface ActivityPage {
+  items: ActivityEvent[];
+  nextStartAt: number;
+  watermark?: string;
+  hasMore: boolean;
+}
+
+export interface ActivityRawChangeItem {
+  field?: string;
+  fieldId?: string;
+  from?: string | null;
+  fromString?: string | null;
+  to?: string | null;
+  toDisplay?: string | null;
+}
+
+export interface ActivityRawHistory {
+  id: string;
+  created: string;
+  author?: User;
+  items: ActivityRawChangeItem[];
+}
+
+export interface ActivityRawComment {
+  id: string;
+  body: string;
+  created: string;
+  author?: User;
+}
+
+export interface ActivityIssueRecord {
+  key: string;
+  summary: string;
+  created: string;
+  updated: string;
+  creator?: User;
+  fields: Record<string, unknown>;
+  histories: ActivityRawHistory[];
+  comments: ActivityRawComment[];
+}
+
+export interface ActivitySearchRequest {
+  jql: string;
+  startAt: number;
+  maxResults: number;
+}
+
+export interface ActivitySearchPage {
+  items: ActivityIssueRecord[];
+  total: number;
+  startAt: number;
+  maxResults: number;
+}
+
 export interface Page<T> {
   items: T[];
   total: number;
@@ -255,6 +369,9 @@ export interface JiraApiProfile {
   getFields(ctx: CoreContext): Promise<Field[]>;
   getIssueTypes(ctx: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx: CoreContext): Promise<CreateMeta>;
+  listVersions(req: ListVersionsRequest, ctx: CoreContext): Promise<Page<ProjectVersion>>;
+  getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts>;
+  searchActivity(req: ActivitySearchRequest, ctx: CoreContext): Promise<ActivitySearchPage>;
 }
 
 export interface SearchIssuesInput {
@@ -299,5 +416,16 @@ export interface JiraCore {
   listFields(ctx?: CoreContext): Promise<Field[]>;
   listIssueTypes(ctx?: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx?: CoreContext): Promise<CreateMeta>;
+  listVersions(
+    projectKey: string,
+    opts?: ListVersionsOptions,
+    ctx?: CoreContext,
+  ): Promise<Page<ProjectVersion>>;
+  getVersionCounts(versionId: string, ctx?: CoreContext): Promise<VersionIssueCounts>;
+  getActivity(
+    scope: JiraQueryScope,
+    opts?: GetActivityOptions,
+    ctx?: CoreContext,
+  ): Promise<ActivityPage>;
   createIssue(input: CreateIssueInput, ctx?: CoreContext): Promise<Issue>;
 }

@@ -43,7 +43,7 @@ dsh-jira-panel/                          ← 独立 git
 1. `01-charter.md` → 两项目边界、仓库与包边界
 2. `architecture.html` + `03-architecture.md` → 整体心智模型
 3. `07-config-and-constraints.md` → 配置归属与 `C-01`~`C-15` 硬约束
-4. `../core-contract.md` → `@jira-bridge/core` 对外契约（DTO、Ports、14 工具 Schema、错误码、数值上限）
+4. `../core-contract.md` → `@jira-bridge/core` 对外契约（DTO、Ports、17 工具 Schema、错误码、数值上限）
 5. 按职责阅读各仓 `openspec/` 能力规格与 `docs/` 实现设计；外部协议与 API 事实查 `../reference-facts.md`
 
 ## 编写约定

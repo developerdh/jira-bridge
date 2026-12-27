@@ -16,7 +16,7 @@
   - `jira_get_version_counts`（`read`）
   - `jira_get_activity`（`read`，支持 `startAt`、`maxIssues`、`maxEvents`、`types` 分页与过滤）
 - 同步 `mcp-tool-exposure` 契约：MCP `tools/list` 与 `tools/call` 默认全量暴露 17 个核心工具。
-- 随包对外契约 `docs/core-contract.md` 升级至 `0.2.0`（C-15），补充新增服务签名、DTO、工具 Schema 与数值上限；不引入任何工作区/会话壳概念（C-01、C-02）。
+- 随包对外契约 `docs/core-contract.md` 升级至 `0.1.1`（C-15），补充新增服务签名、DTO、工具 Schema 与数值上限；不引入任何工作区/会话壳概念（C-01、C-02）。
 
 ## Capabilities
 
@@ -30,6 +30,6 @@
 
 ## Impact
 
-- 受影响包：`@jira-bridge/core`（目标版本 `0.2.0`）、`@jira-bridge/mcp-server`（自动透传 17 个核心工具）。
+- 受影响包：`@jira-bridge/core`（目标版本 `0.1.1`）、`@jira-bridge/mcp-server`（自动透传 17 个核心工具）。
 - 受影响契约与文档：`docs/core-contract.md`（经 `prepack` 随包发布，C-15）、`openspec/config.yaml` 中工具全集与版本上下文说明。
 - 无破坏性变更（非 BREAKING）：既有 14 个工具与服务签名保持完全向后兼容；不新增 `jira_list_version_issues` 工具（AI 复用既有 `jira_search_issues` 传 `fixVersion` JQL 查询版本下 Issue）。

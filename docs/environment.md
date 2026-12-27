@@ -10,7 +10,7 @@
 
 ## 包关系与本地联调
 
-- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，初始版本均为 `0.1.0`；core 不依赖 MCP，两包均不依赖任何 agent 壳。
+- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，当前版本均为 `0.1.1`；core 不依赖 MCP，两包均不依赖任何 agent 壳。
 - 发布顺序：先 `@jira-bridge/core`，再 `@jira-bridge/mcp-server`；下游壳按 `@jira-bridge/core` 的精确版本依赖。
 - 本地联调：下游 `dsh-jira-panel` 通过包管理器 link 指向本仓 core 的构建产物；core 变更后重新构建，下游再刷新依赖与类型。
 - 随包文件：prepack 将 `docs/core-contract.md` 与 `docs/shared/07-config-and-constraints.md` 两份规范文件复制到 `packages/core` 包根目录并随包同版本发布（C-15）。
@@ -23,7 +23,7 @@
 | 依赖边界 | core 的依赖方向检查：源码不得出现壳概念或壳依赖（C-01、C-02） |
 | core 契约 | dc-v8.21 profile 契约、五项差异切面、错误归一化、JQL 安全与互斥、状态与字段归一化、DTO 与数值上限 |
 | 降级路径 | 空能力集、部分注入、凭据缺失、日志缺失、直连旁路、未实装 profile、`boundBaseUrl` 不一致拒绝 |
-| 服务与工具 | 14 工具全集与规范 JSON Schema、只读查询闭环、带必填字段流转（内部读元数据 + 本地校验失败不发 POST + `hasDefaultValue` 豁免 + `screenFields`）、指派参数互斥、createmeta、全量注册与 allowlist 切换、`ToolResult` 错误模型 |
+| 服务与工具 | 17 工具全集与规范 JSON Schema、只读查询闭环、版本列表与并发计数、活动流展平与分页水位、带必填字段流转（内部读元数据 + 本地校验失败不发 POST + `hasDefaultValue` 豁免 + `screenFields`）、指派参数互斥、createmeta、全量注册与 allowlist 切换、`ToolResult` 错误模型 |
 | MCP | Streamable HTTP 端点、强制会话标识、协议版本头、两层鉴权（每请求 `X-Jira-PAT`、缺 PAT 400）、回环 `Authorization` 规则、会话 `session.ttlMs`/`maxSessions` 配置与满员 503、多客户端隔离、结果序列化 |
 | 端到端 | 连接真实 DC v8.21.0 实例执行查询与写操作 |
 

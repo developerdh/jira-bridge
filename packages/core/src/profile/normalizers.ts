@@ -1,4 +1,8 @@
 import type {
+  ActivityIssueRecord,
+  ActivityRawChangeItem,
+  ActivityRawComment,
+  ActivityRawHistory,
   Attachment,
   Comment,
   Field,
@@ -9,9 +13,11 @@ import type {
   IssueType,
   Priority,
   Project,
+  ProjectVersion,
   Status,
   Transition,
   User,
+  VersionIssueCounts,
 } from '../dto/types.js';
 
 export const LIST_BASE_FIELDS = [
@@ -49,6 +55,17 @@ export const EXTENDED_SYSTEM_FIELDS = [
   'environment',
   'parent',
   'issuelinks',
+] as const;
+
+/** Minimal system field set requested by `searchActivity` (REST v2). */
+export const ACTIVITY_MIN_FIELDS = [
+  'summary',
+  'status',
+  'issuetype',
+  'created',
+  'updated',
+  'creator',
+  'comment',
 ] as const;
 
 export const LEXORANK_CUSTOM_TYPE = 'com.pyxis.greenhopper.jira:gh-lexo-rank';
@@ -635,5 +652,136 @@ export function normalizeTransition(raw: unknown): Transition {
     hasScreen: Boolean(obj.hasScreen),
     requiredFields,
     screenFields,
+  };
+}
+
+function optionalNonEmptyString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function toNonNegativeCount(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+}
+
+export function normalizeProjectVersion(raw: unknown): ProjectVersion {
+  const obj = asRecord(raw) ?? {};
+  return {
+    id: String(obj.id ?? ''),
+    name: String(obj.name ?? ''),
+    released: Boolean(obj.released),
+    archived: Boolean(obj.archived),
+    overdue: Boolean(obj.overdue),
+    ...(optionalNonEmptyString(obj.description) !== undefined
+      ? { description: optionalNonEmptyString(obj.description) }
+      : {}),
+    ...(optionalNonEmptyString(obj.startDate) !== undefined
+      ? { startDate: optionalNonEmptyString(obj.startDate) }
+      : {}),
+    ...(optionalNonEmptyString(obj.releaseDate) !== undefined
+      ? { releaseDate: optionalNonEmptyString(obj.releaseDate) }
+      : {}),
+  };
+}
+
+export function normalizeVersionCounts(
+  relatedRaw: unknown,
+  unresolvedRaw: unknown,
+): VersionIssueCounts {
+  const related = asRecord(relatedRaw) ?? {};
+  const unresolved = asRecord(unresolvedRaw);
+  // Jira DC REST v2 returns a plain integer for /version/{id}/unresolvedIssueCount;
+  // tolerate object wrappers such as { count } used by proxies or older fixtures.
+  const unresolvedValue = unresolved
+    ? unresolved.count ?? unresolved.issuesUnresolvedCount ?? 0
+    : unresolvedRaw;
+  const issuesFixedCount = toNonNegativeCount(
+    related.issuesFixedCount ?? related.fixedCount ?? 0,
+  );
+  const issuesUnresolvedCount = toNonNegativeCount(unresolvedValue);
+  const issuesAffectedCount = toNonNegativeCount(
+    related.issuesAffectedCount ?? related.affectedCount ?? related.issueCount ?? 0,
+  );
+  return {
+    issuesFixedCount,
+    issuesUnresolvedCount,
+    issuesResolvedCount: Math.max(0, issuesFixedCount - issuesUnresolvedCount),
+    issuesAffectedCount,
+  };
+}
+
+function normalizeRawChangeItem(raw: unknown): ActivityRawChangeItem | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const field = optionalNonEmptyString(obj.field);
+  const fieldId = optionalNonEmptyString(obj.fieldId);
+  if (field === undefined && fieldId === undefined) return undefined;
+  const item: ActivityRawChangeItem = {};
+  if (field !== undefined) item.field = field;
+  if (fieldId !== undefined) item.fieldId = fieldId;
+  if (typeof obj.fromString === 'string') item.fromString = obj.fromString;
+  const rawToDisplay = Object.entries(obj).find(([k]) => k === 'toString')?.[1];
+  if (typeof rawToDisplay === 'string') item.toDisplay = rawToDisplay;
+  if (obj.from !== undefined && obj.from !== null) item.from = String(obj.from);
+  if (obj.to !== undefined && obj.to !== null) item.to = String(obj.to);
+  return item;
+}
+
+function normalizeRawHistory(raw: unknown): ActivityRawHistory | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const id = optionalNonEmptyString(obj.id);
+  if (id === undefined) return undefined;
+  const items = Array.isArray(obj.items)
+    ? obj.items
+        .map(normalizeRawChangeItem)
+        .filter((item): item is ActivityRawChangeItem => item !== undefined)
+    : [];
+  return {
+    id,
+    created: String(obj.created ?? ''),
+    ...(obj.author ? { author: normalizeUser(obj.author) } : {}),
+    items,
+  };
+}
+
+function normalizeRawComment(raw: unknown): ActivityRawComment | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+  const id = optionalNonEmptyString(obj.id);
+  if (id === undefined) return undefined;
+  return {
+    id,
+    body: String(obj.body ?? ''),
+    created: String(obj.created ?? ''),
+    ...(obj.author ? { author: normalizeUser(obj.author) } : {}),
+  };
+}
+
+export function normalizeActivityIssue(raw: unknown): ActivityIssueRecord {
+  const obj = asRecord(raw) ?? {};
+  const rawFields = asRecord(obj.fields) ?? {};
+  const commentObj = asRecord(rawFields.comment);
+  const changelogObj = asRecord(obj.changelog);
+  const comments = Array.isArray(commentObj?.comments)
+    ? commentObj.comments
+        .map(normalizeRawComment)
+        .filter((c): c is ActivityRawComment => c !== undefined)
+    : [];
+  const histories = Array.isArray(changelogObj?.histories)
+    ? changelogObj.histories
+        .map(normalizeRawHistory)
+        .filter((h): h is ActivityRawHistory => h !== undefined)
+    : [];
+
+  return {
+    key: String(obj.key ?? ''),
+    summary: String(rawFields.summary ?? ''),
+    created: String(rawFields.created ?? ''),
+    updated: String(rawFields.updated ?? ''),
+    ...(rawFields.creator ? { creator: normalizeUser(rawFields.creator) } : {}),
+    fields: rawFields,
+    histories,
+    comments,
   };
 }
