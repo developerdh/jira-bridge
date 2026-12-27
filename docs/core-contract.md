@@ -139,7 +139,7 @@ interface JiraCore {
   listFields(ctx?: CoreContext): Promise<Field[]>;
   listIssueTypes(ctx?: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx?: CoreContext): Promise<CreateMeta>;
-  listVersions(projectKey: string, opts?: ListVersionsOptions, ctx?: CoreContext): Promise<ProjectVersion[]>;
+  listVersions(projectKey: string, opts?: ListVersionsOptions, ctx?: CoreContext): Promise<Page<ProjectVersion>>;
   getVersionCounts(versionId: string, ctx?: CoreContext): Promise<VersionIssueCounts>;
   getActivity(scope: JiraQueryScope, opts?: GetActivityOptions, ctx?: CoreContext): Promise<ActivityPage>;
   createIssue(input: CreateIssueInput, ctx?: CoreContext): Promise<Issue>; // 仅预留，返回 capability_unavailable
@@ -175,14 +175,14 @@ interface JiraApiProfile {
   getFields(ctx: CoreContext): Promise<Field[]>;
   getIssueTypes(ctx: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx: CoreContext): Promise<CreateMeta>;
-  listVersions(projectKey: string, ctx: CoreContext): Promise<ProjectVersion[]>;
+  listVersions(req: ListVersionsRequest, ctx: CoreContext): Promise<Page<ProjectVersion>>;
   getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts>;
   searchActivity(req: ActivitySearchRequest, ctx: CoreContext): Promise<ActivitySearchPage>;
 }
 ```
 
 - `dc-v8.21` 使用 `/rest/api/2`、`Authorization: Bearer <PAT>`、`POST /search`（`startAt`/`maxResults`/`total` 精确）。
-- 版本端点：`GET /rest/api/2/project/{projectIdOrKey}/versions` 与并发 `GET /rest/api/2/version/{id}/relatedIssueCounts` + `GET /rest/api/2/version/{id}/unresolvedIssueCount`；DC REST v2 的 `unresolvedIssueCount` 返回裸整数（同时兼容 `{ count }` 包装），`issuesResolvedCount = Math.max(0, issuesFixedCount - issuesUnresolvedCount)`。活动端点：`POST /rest/api/2/search`，固定 `expand: ["changelog"]`，最小系统字段集 `summary`、`status`、`issuetype`、`created`、`updated`、`creator`、`comment`，按 `ORDER BY updated DESC` 排序；搜索生效超时 `min(30000, connection.timeoutMs)`。
+- 版本端点：`GET /rest/api/2/project/{projectIdOrKey}/version?startAt=...&maxResults=...&orderBy=-releaseDate`（分页端点）与并发 `GET /rest/api/2/version/{id}/relatedIssueCounts` + `GET /rest/api/2/version/{id}/unresolvedIssueCount`；`status === 'all'` 时直接透传单页分页查询；由于 DC v8.21 的 `/project/{key}/version` 不支持服务端 `status` 过滤，`unreleased`/`released`/`archived` 在 profile 内按批次分页扫描、过滤、稳定排序并切片返回 `Page<ProjectVersion>`（后续扩展支持服务端 `status` 过滤的 Jira 版本 profile 时，可直接复用 `JiraApiProfile.listVersions(req, ctx)` 透传分页与状态筛选）。DC REST v2 的 `unresolvedIssueCount` 返回裸整数（同时兼容 `{ count }` 包装），`issuesResolvedCount = Math.max(0, issuesFixedCount - issuesUnresolvedCount)`。活动端点：`POST /rest/api/2/search`，固定 `expand: ["changelog"]`，最小系统字段集 `summary`、`status`、`issuetype`、`created`、`updated`、`creator`、`comment`，按 `ORDER BY updated DESC` 排序；搜索生效超时 `min(30000, connection.timeoutMs)`。
 - HTTP 客户端强制 `redirect: 'manual'`，禁止自动跨源重定向以防 PAT 泄露；遇到 3xx 跳转或非 JSON（如 `text/html` SSO 登录页）响应时，分别归一化为 `unauthorized`（跳转登录页/HTML 登录页）或带诊断细节的 `server-error`/`network`，不落入 `internal`。
 - Cloud v3 仅预留接口与配置位，首期不实装请求逻辑；选择未实装 profile 时返回 `capability_unavailable`，不发送 HTTP 请求。
 - 版本差异切面固定五项：认证、搜索/分页、富文本、用户标识、端点路径。
@@ -207,7 +207,8 @@ interface JiraApiProfile {
 | `CreateMeta` | `projectKey: string`、`issueTypeId: string`、`fields: FieldMeta[]` |
 | `ProjectVersion` | `id: string`、`name: string`、`released: boolean`、`archived: boolean`、`overdue: boolean`、`description?: string`、`startDate?: string`、`releaseDate?: string`（可选字段缺失或空串时为 `undefined`） |
 | `VersionStatusFilter` | `'unreleased' \| 'released' \| 'archived' \| 'all'` |
-| `ListVersionsOptions` | `{ status?: VersionStatusFilter }`（默认 `'all'`） |
+| `ListVersionsOptions` | `{ status?: VersionStatusFilter; startAt?: number; maxResults?: number }`（默认 `status: 'all'`、`startAt: 0`、`maxResults: 20`，上限 `100`） |
+| `ListVersionsRequest` | `{ projectKey: string; status: VersionStatusFilter; startAt: number; maxResults: number }`（profile 层分页版本查询归一化请求，供扩展新 Jira 版本 profile 复用） |
 | `VersionIssueCounts` | `issuesFixedCount: number`、`issuesUnresolvedCount: number`、`issuesResolvedCount: number`、`issuesAffectedCount: number` |
 | `ActivityEventType` | `'created' \| 'change' \| 'comment'` |
 | `ActivityChange` | `field: string`、`from?: string`、`to?: string`（优先取 Jira `fromString`/`toString`，缺失时回退 `from`/`to`） |
@@ -258,7 +259,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 
 ### 版本与活动查询语义（0.1.1）
 
-- `listVersions(projectKey, opts?, ctx?)`：`projectKey` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`，否则抛出 `validation` 且不发请求；`opts.status` 仅接受 `VersionStatusFilter` 四值。
+- `listVersions(projectKey, opts?, ctx?)`：`projectKey` 须匹配 `^[A-Za-z][A-Za-z0-9_]*$`，否则抛出 `validation` 且不发请求；`opts.status` 仅接受 `VersionStatusFilter` 四值；`opts.startAt` 默认 0 且须为非负整数；`opts.maxResults` 默认 20、范围 1~100；返回 `Page<ProjectVersion>`。
 - `getVersionCounts(versionId, ctx?)`：`versionId` 须为非空白字符串，否则抛出 `validation` 且不发请求；404 透传为 `not-found`。
 - `getActivity(scope, opts?, ctx?)`：复用 `normalizeScope` 校验 `scope`；若用户 JQL 含尾部 `ORDER BY`（不解析引号内文本），剥离后统一追加 `ORDER BY updated DESC`。分页参数：`startAt` 默认 0 且须为非负整数；`maxIssues` 默认 15、范围 1~30；`maxEvents` 默认 100、范围 1~500；`types` 可选，元素仅允许 `created`/`change`/`comment`。越界或非法参数抛出 `validation` 且不发请求。
 - 活动事件稳定 ID：`created:<issueKey>`、`history:<issueKey>:<historyId>`、`comment:<issueKey>:<commentId>`。同一 `historyId` 下多个关注字段改动聚合为单条 `change` 事件；与 Issue `created` 同时间戳的创建历史并入 `created` 事件的 `fields`，不重复产出 `change` 事件。
@@ -303,7 +304,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `jira_list_fields` | metadata | `connection?` | `Field[]` |
 | `jira_list_issuetypes` | metadata | `connection?` | `IssueType[]` |
 | `jira_get_createmeta` | metadata | `projectKey: string`、`issueTypeId: string`、`connection?` | `CreateMeta` |
-| `jira_list_versions` | metadata | `projectKey: string`、`status?`（`unreleased` / `released` / `archived` / `all`，默认 `all`）、`connection?` | `ProjectVersion[]` |
+| `jira_list_versions` | metadata | `projectKey: string`、`status?`（`unreleased` / `released` / `archived` / `all`，默认 `all`）、`startAt?`（默认 0）、`maxResults?`（默认 20，1~100）、`connection?` | `Page<ProjectVersion>` |
 | `jira_get_version_counts` | read | `versionId: string`、`connection?` | `VersionIssueCounts` |
 | `jira_get_activity` | read | `scope: JiraQueryScope`、`startAt?`（默认 0）、`maxIssues?`（默认 15，1~30）、`maxEvents?`（默认 100，1~500）、`types?`（`ActivityEventType[]`）、`connection?` | `ActivityPage` |
 
@@ -425,6 +426,8 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
     "properties": {
       "projectKey": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]*$" },
       "status": { "type": "string", "enum": ["unreleased", "released", "archived", "all"], "default": "all" },
+      "startAt": { "type": "integer", "minimum": 0, "default": 0 },
+      "maxResults": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
       "connection": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" }
     }
   },

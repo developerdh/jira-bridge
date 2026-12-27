@@ -53,11 +53,42 @@ function rawIssue(overrides: Record<string, unknown> = {}): Record<string, unkno
 }
 
 describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', () => {
-  it('normalizes project version list including missing optional dates/description', async () => {
+  it('normalizes paginated project version list including missing optional dates/description', async () => {
     const seenUrls: string[] = [];
     const fetchMock = makeFetch((url) => {
       seenUrls.push(url);
-      return jsonResponse([
+      return jsonResponse({
+        startAt: 0,
+        maxResults: 20,
+        total: 2,
+        isLast: true,
+        values: [
+          {
+            id: '100',
+            name: 'v1.0',
+            released: true,
+            archived: false,
+            overdue: false,
+            description: 'First release',
+            startDate: '2026-01-01',
+            releaseDate: '2026-01-10',
+          },
+          { id: '101', name: 'v1.1', released: false, archived: false, overdue: true },
+        ],
+      });
+    });
+
+    const core = createJiraCore({ fetch: fetchMock });
+    const page = await core.listVersions('PROJ', undefined, CTX);
+    expect(seenUrls).toEqual([
+      `${CONN.baseUrl}rest/api/2/project/PROJ/version?startAt=0&maxResults=20&orderBy=-releaseDate`,
+    ]);
+    expect(page).toEqual({
+      startAt: 0,
+      maxResults: 20,
+      total: 2,
+      hasMore: false,
+      items: [
         {
           id: '100',
           name: 'v1.0',
@@ -68,34 +99,17 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
           startDate: '2026-01-01',
           releaseDate: '2026-01-10',
         },
-        { id: '101', name: 'v1.1', released: false, archived: false, overdue: true },
-      ]);
+        {
+          id: '101',
+          name: 'v1.1',
+          released: false,
+          archived: false,
+          overdue: true,
+        },
+      ],
     });
-
-    const core = createJiraCore({ fetch: fetchMock });
-    const versions = await core.listVersions('PROJ', undefined, CTX);
-    expect(seenUrls).toEqual(['https://jira.example.com/rest/api/2/project/PROJ/versions']);
-    expect(versions).toEqual([
-      {
-        id: '100',
-        name: 'v1.0',
-        released: true,
-        archived: false,
-        overdue: false,
-        description: 'First release',
-        startDate: '2026-01-01',
-        releaseDate: '2026-01-10',
-      },
-      {
-        id: '101',
-        name: 'v1.1',
-        released: false,
-        archived: false,
-        overdue: true,
-      },
-    ]);
-    expect('releaseDate' in versions[1]).toBe(false);
-    expect('description' in versions[1]).toBe(false);
+    expect('releaseDate' in page.items[1]).toBe(false);
+    expect('description' in page.items[1]).toBe(false);
   });
 
   it('aggregates version counts concurrently and clamps resolved count to non-negative', async () => {
@@ -126,7 +140,7 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
     expect(normal.issuesResolvedCount).toBe(7);
   });
 
-  it('filters and stably sorts versions, validates projectKey and propagates not-found', async () => {
+  it('paginates, filters and stably sorts versions, validates inputs and propagates not-found', async () => {
     const versions = [
       { id: '1', name: 'v2.0', released: false, archived: false, overdue: false, releaseDate: '2026-06-01' },
       { id: '2', name: 'v1.0', released: true, archived: false, overdue: false, releaseDate: '2026-01-01' },
@@ -134,26 +148,105 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
       { id: '4', name: 'v3.0', released: false, archived: false, overdue: true },
     ];
     const fetchMock = makeFetch((url) => {
-      if (url.includes('/project/PROJ/versions')) return jsonResponse(versions);
+      if (url.includes('/project/PROJ/version?')) {
+        const parsed = new URL(url);
+        const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+        const maxResults = Number(parsed.searchParams.get('maxResults') ?? '50');
+        const slice = versions.slice(startAt, startAt + maxResults);
+        return jsonResponse({
+          startAt,
+          maxResults,
+          total: versions.length,
+          isLast: startAt + slice.length >= versions.length,
+          values: slice,
+        });
+      }
       return jsonResponse({ message: 'Not Found' }, 404);
     });
 
     const core = createJiraCore({ fetch: fetchMock });
-    expect((await core.listVersions('PROJ', { status: 'unreleased' }, CTX)).map((v) => v.id)).toEqual(['1', '4']);
-    expect((await core.listVersions('PROJ', { status: 'released' }, CTX)).map((v) => v.id)).toEqual(['2']);
-    expect((await core.listVersions('PROJ', { status: 'archived' }, CTX)).map((v) => v.id)).toEqual(['3']);
-    expect((await core.listVersions('PROJ', { status: 'all' }, CTX)).map((v) => v.id)).toEqual(['1', '2', '3', '4']);
+    const unreleasedPage1 = await core.listVersions(
+      'PROJ',
+      { status: 'unreleased', startAt: 0, maxResults: 1 },
+      CTX,
+    );
+    expect(unreleasedPage1).toMatchObject({
+      startAt: 0,
+      maxResults: 1,
+      total: 2,
+      hasMore: true,
+    });
+    expect(unreleasedPage1.items.map((v) => v.id)).toEqual(['1']);
+
+    const unreleasedPage2 = await core.listVersions(
+      'PROJ',
+      { status: 'unreleased', startAt: 1, maxResults: 1 },
+      CTX,
+    );
+    expect(unreleasedPage2).toMatchObject({
+      startAt: 1,
+      maxResults: 1,
+      total: 2,
+      hasMore: false,
+    });
+    expect(unreleasedPage2.items.map((v) => v.id)).toEqual(['4']);
+
+    expect((await core.listVersions('PROJ', { status: 'released' }, CTX)).items.map((v) => v.id)).toEqual(['2']);
+    expect((await core.listVersions('PROJ', { status: 'archived' }, CTX)).items.map((v) => v.id)).toEqual(['3']);
+
+    const allPage = await core.listVersions('PROJ', { status: 'all', startAt: 1, maxResults: 2 }, CTX);
+    expect(allPage).toMatchObject({ startAt: 1, maxResults: 2, total: 4, hasMore: true });
+    expect(allPage.items.map((v) => v.id)).toEqual(['2', '3']);
 
     await expect(core.listVersions('', undefined, CTX)).rejects.toMatchObject({ code: 'validation' });
     await expect(core.listVersions('PROJ" OR 1=1', undefined, CTX)).rejects.toMatchObject({ code: 'validation' });
     await expect(core.listVersions('PROJ', { status: 'invalid' as never }, CTX)).rejects.toMatchObject({
       code: 'validation',
     });
+    await expect(core.listVersions('PROJ', { startAt: -1 }, CTX)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(core.listVersions('PROJ', { startAt: 1.5 }, CTX)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(core.listVersions('PROJ', { maxResults: 0 }, CTX)).rejects.toMatchObject({
+      code: 'validation',
+    });
+    await expect(core.listVersions('PROJ', { maxResults: 101 }, CTX)).rejects.toMatchObject({
+      code: 'validation',
+    });
     await expect(core.getVersionCounts('   ', CTX)).rejects.toMatchObject({ code: 'validation' });
     await expect(core.getVersionCounts('999', CTX)).rejects.toMatchObject({ code: 'not-found' });
 
-    // Invalid inputs made zero HTTP requests; 4 listVersions + 2 concurrent count calls = 6
-    expect(fetchMock).toHaveBeenCalledTimes(6);
+    // Invalid inputs made zero HTTP requests; 5 listVersions + 2 concurrent count calls = 7
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
+
+  it('scans multiple pages from /project/{key}/version when filtering by status across batches', async () => {
+    const batch1 = [
+      { id: '1', name: 'v1.0', released: true, archived: false, overdue: false, releaseDate: '2026-01-01' },
+      { id: '2', name: 'v2.0', released: false, archived: false, overdue: false, releaseDate: '2026-02-01' },
+    ];
+    const batch2 = [
+      { id: '3', name: 'v3.0', released: false, archived: false, overdue: false, releaseDate: '2026-03-01' },
+      { id: '4', name: 'v4.0', released: true, archived: false, overdue: false, releaseDate: '2026-04-01' },
+    ];
+    const seenStartAts: number[] = [];
+    const fetchMock = makeFetch((url) => {
+      const parsed = new URL(url);
+      const startAt = Number(parsed.searchParams.get('startAt') ?? '0');
+      seenStartAts.push(startAt);
+      if (startAt === 0) {
+        return jsonResponse({ startAt: 0, maxResults: 50, total: 4, isLast: false, values: batch1 });
+      }
+      return jsonResponse({ startAt: 2, maxResults: 50, total: 4, isLast: true, values: batch2 });
+    });
+
+    const core = createJiraCore({ fetch: fetchMock });
+    const page = await core.listVersions('PROJ', { status: 'unreleased', startAt: 0, maxResults: 1 }, CTX);
+    expect(seenStartAts).toEqual([0, 2]);
+    expect(page).toMatchObject({ total: 2, startAt: 0, maxResults: 1, hasMore: true });
+    expect(page.items.map((v) => v.id)).toEqual(['3']);
   });
 
   it('requests activity with expand changelog, minimal fields and updated DESC; normalizes error codes', async () => {
@@ -399,17 +492,23 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
 
   it('serializes new tool results as ToolResult with validation boundary and secret redaction', async () => {
     const fetchMock = makeFetch((url) => {
-      if (url.endsWith('/versions')) {
-        return jsonResponse([
-          {
-            id: '100',
-            name: 'v1.0',
-            released: true,
-            archived: false,
-            overdue: false,
-            description: `token=${PAT}`,
-          },
-        ]);
+      if (url.includes('/project/PROJ/version?')) {
+        return jsonResponse({
+          startAt: 0,
+          maxResults: 50,
+          total: 1,
+          isLast: true,
+          values: [
+            {
+              id: '100',
+              name: 'v1.0',
+              released: true,
+              archived: false,
+              overdue: false,
+              description: `token=${PAT}`,
+            },
+          ],
+        });
       }
       if (url.includes('/relatedIssueCounts')) return jsonResponse({ issuesFixedCount: 4, issuesAffectedCount: 9 });
       if (url.includes('/unresolvedIssueCount')) return jsonResponse({ count: 2 });
@@ -418,12 +517,17 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
     const core = createJiraCore({ fetch: fetchMock });
 
     const versions = await core.tools.get('jira_list_versions')!.execute(
-      { projectKey: 'PROJ', status: 'released' },
+      { projectKey: 'PROJ', status: 'released', startAt: 0, maxResults: 10 },
       CTX,
     );
     expect(versions.ok).toBe(true);
     if (versions.ok) {
-      expect(versions.value).toHaveLength(1);
+      const page = versions.value as { items: unknown[]; total: number; startAt: number; maxResults: number; hasMore: boolean };
+      expect(page.items).toHaveLength(1);
+      expect(page.total).toBe(1);
+      expect(page.startAt).toBe(0);
+      expect(page.maxResults).toBe(10);
+      expect(page.hasMore).toBe(false);
       expect(JSON.stringify(versions.value)).not.toContain(PAT);
     }
 

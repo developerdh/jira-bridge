@@ -223,12 +223,16 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
     defineTool(
       'jira_list_versions',
       'metadata',
-      'List project release versions with status filtering (unreleased, released, archived, all).',
+      'List project release versions with pagination (startAt, maxResults) and status filtering (unreleased, released, archived, all). Returns a paginated Page<ProjectVersion>.',
       ['metadata.versions'],
       (args, ctx) =>
         services.listVersions(
           args.projectKey as string,
-          { ...(args.status !== undefined ? { status: args.status as ListVersionsOptions['status'] } : {}) },
+          {
+            ...(args.status !== undefined ? { status: args.status as ListVersionsOptions['status'] } : {}),
+            ...(args.startAt !== undefined ? { startAt: args.startAt as number } : {}),
+            ...(args.maxResults !== undefined ? { maxResults: args.maxResults as number } : {}),
+          },
           ctx,
           args.connection as string | undefined,
         ),

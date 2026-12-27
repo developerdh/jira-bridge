@@ -59,7 +59,7 @@ for (const tool of core.tools.list()) {
 本包发布时附带两份同版本规范文件，可通过包导出路径直接核对：
 
 - `@jira-bridge/core/core-contract.md`：对外契约（DTO、Ports、CoreContext、17 工具 Schema、错误码与上限）
-- 0.1.1 新增无状态服务 `listVersions`、`getVersionCounts`、`getActivity`（返回 `ProjectVersion[]`、`VersionIssueCounts`、`ActivityPage`），对应工具 `jira_list_versions`、`jira_get_version_counts`、`jira_get_activity`。
+- 0.1.1 新增无状态服务 `listVersions`、`getVersionCounts`、`getActivity`（返回 `Page<ProjectVersion>`、`VersionIssueCounts`、`ActivityPage`），对应工具 `jira_list_versions`、`jira_get_version_counts`、`jira_get_activity`。
 - `@jira-bridge/core/07-config-and-constraints.md`：跨仓配置归属与 `C-01`~`C-15` 硬约束
 
 ## License

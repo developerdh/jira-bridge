@@ -180,6 +180,13 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
         enum: ['unreleased', 'released', 'archived', 'all'],
         default: 'all',
       },
+      startAt: { type: 'integer', minimum: 0, default: 0 },
+      maxResults: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100,
+        default: 20,
+      },
       connection: CONNECTION_PROP,
     },
   },

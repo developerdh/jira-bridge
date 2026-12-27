@@ -10,7 +10,7 @@
 ### 新增
 
 - `@jira-bridge/core` 与 `@jira-bridge/mcp-server` 同步升级至 `0.1.1`：
-  - 新增项目发布版本查询 `listVersions(projectKey, opts?, ctx?)`（支持 `unreleased` / `released` / `archived` / `all` 过滤与稳定排序）与版本 Issue 计数聚合 `getVersionCounts(versionId, ctx?)`（并发聚合 `relatedIssueCounts` 与 `unresolvedIssueCount`，`issuesResolvedCount = max(0, fixed - unresolved)`）。
+  - 新增项目发布版本分页查询 `listVersions(projectKey, opts?, ctx?)`（基于 `/rest/api/2/project/{key}/version` 分页端点，支持 `status` / `startAt` / `maxResults`、稳定排序并返回 `Page<ProjectVersion>`，`JiraApiProfile.listVersions` 统一采用分页契约以便扩展新版本 profile）与版本 Issue 计数聚合 `getVersionCounts(versionId, ctx?)`（并发聚合 `relatedIssueCounts` 与 `unresolvedIssueCount`，`issuesResolvedCount = max(0, fixed - unresolved)`）。
   - 新增无状态活动流查询 `getActivity(scope, opts?, ctx?)`：基于 REST v2 `POST /search`（`expand: ["changelog"]`、`ORDER BY updated DESC`、最小系统字段集）展平创建、关注字段变更历史（同 `historyId` 聚合）与评论，产出带稳定事件 ID、`nextStartAt`、`watermark`、`hasMore` 的 `ActivityPage`。
   - `ToolRegistry` 工具全集由 14 个扩展至 17 个，新增 `jira_list_versions`（metadata）、`jira_get_version_counts`（read）、`jira_get_activity`（read，`maxIssues` 默认 15 / 上限 30）；MCP `tools/list` 默认全量同步暴露 17 个工具。
   - 随包发布同版本 `core-contract.md` 与 `07-config-and-constraints.md`，补充新增 DTO、服务签名、规范 JSON Schema 与数值上限（C-15）。

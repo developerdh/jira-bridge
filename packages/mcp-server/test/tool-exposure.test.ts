@@ -160,11 +160,17 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
   it('calls the three new version/activity tools and serializes ToolResult per contract', async () => {
     const fetchMock = vi.fn<FetchLike>(async (u, init) => {
       const url = String(u);
-      if (url.endsWith('/project/PROJ/versions')) {
+      if (url.includes('/project/PROJ/version?')) {
         return new Response(
-          JSON.stringify([
-            { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
-          ]),
+          JSON.stringify({
+            startAt: 0,
+            maxResults: 50,
+            total: 1,
+            isLast: true,
+            values: [
+              { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
+            ],
+          }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
       }
@@ -232,9 +238,15 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
       status: 'unreleased',
     });
     expect(listRes.result.isError).toBeUndefined();
-    expect(JSON.parse(listRes.result.content[0].text)).toEqual([
-      { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
-    ]);
+    expect(JSON.parse(listRes.result.content[0].text)).toEqual({
+      items: [
+        { id: '100', name: 'v1.0', released: false, archived: false, overdue: false },
+      ],
+      total: 1,
+      startAt: 0,
+      maxResults: 20,
+      hasMore: false,
+    });
 
     const countsRes = await callTool(21, 'jira_get_version_counts', { versionId: '100' });
     expect(JSON.parse(countsRes.result.content[0].text)).toEqual({

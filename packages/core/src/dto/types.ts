@@ -219,6 +219,15 @@ export type VersionStatusFilter = 'unreleased' | 'released' | 'archived' | 'all'
 
 export interface ListVersionsOptions {
   status?: VersionStatusFilter;
+  startAt?: number;
+  maxResults?: number;
+}
+
+export interface ListVersionsRequest {
+  projectKey: string;
+  status: VersionStatusFilter;
+  startAt: number;
+  maxResults: number;
 }
 
 export interface VersionIssueCounts {
@@ -360,7 +369,7 @@ export interface JiraApiProfile {
   getFields(ctx: CoreContext): Promise<Field[]>;
   getIssueTypes(ctx: CoreContext): Promise<IssueType[]>;
   getCreateMeta(projectKey: string, issueTypeId: string, ctx: CoreContext): Promise<CreateMeta>;
-  listVersions(projectKey: string, ctx: CoreContext): Promise<ProjectVersion[]>;
+  listVersions(req: ListVersionsRequest, ctx: CoreContext): Promise<Page<ProjectVersion>>;
   getVersionCounts(versionId: string, ctx: CoreContext): Promise<VersionIssueCounts>;
   searchActivity(req: ActivitySearchRequest, ctx: CoreContext): Promise<ActivitySearchPage>;
 }
@@ -411,7 +420,7 @@ export interface JiraCore {
     projectKey: string,
     opts?: ListVersionsOptions,
     ctx?: CoreContext,
-  ): Promise<ProjectVersion[]>;
+  ): Promise<Page<ProjectVersion>>;
   getVersionCounts(versionId: string, ctx?: CoreContext): Promise<VersionIssueCounts>;
   getActivity(
     scope: JiraQueryScope,

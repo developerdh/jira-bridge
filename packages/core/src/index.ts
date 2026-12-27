@@ -40,6 +40,7 @@ export type {
   JiraQueryScope,
   JsonSchema,
   ListVersionsOptions,
+  ListVersionsRequest,
   Logger,
   NormalizedSearchRequest,
   Page,
@@ -100,7 +101,17 @@ export {
   MAX_ACTIVITY_MAX_ISSUES,
   flattenActivityEvents,
 } from './services/activity.js';
-export { createDcV821Profile, MAX_COMMENTS_LIMIT, MAX_SEARCH_TIMEOUT_MS } from './profile/dcV821Profile.js';
+export {
+  DEFAULT_VERSIONS_MAX_RESULTS,
+  MAX_VERSIONS_MAX_RESULTS,
+} from './services/jiraServices.js';
+export {
+  createDcV821Profile,
+  MAX_COMMENTS_LIMIT,
+  MAX_SEARCH_TIMEOUT_MS,
+  MAX_VERSION_SCAN_PAGES,
+  VERSION_SCAN_PAGE_SIZE,
+} from './profile/dcV821Profile.js';
 export {
   ISSUE_KEY_REGEX,
   MAX_JQL_LENGTH,

@@ -48,6 +48,8 @@ export const DEFAULT_USER_SEARCH_MAX_RESULTS = 20;
 export const MAX_USER_SEARCH_RESULTS = 50;
 export const MIN_USER_SEARCH_QUERY_LEN = 2;
 export const MAX_COMMENT_LENGTH = 32767;
+export const DEFAULT_VERSIONS_MAX_RESULTS = 20;
+export const MAX_VERSIONS_MAX_RESULTS = 100;
 
 export interface JiraServiceLayer {
   searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>>;
@@ -91,7 +93,7 @@ export interface JiraServiceLayer {
     opts?: ListVersionsOptions,
     ctx?: CoreContext,
     connection?: string,
-  ): Promise<ProjectVersion[]>;
+  ): Promise<Page<ProjectVersion>>;
   getVersionCounts(
     versionId: string,
     ctx?: CoreContext,
@@ -426,7 +428,7 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       opts?: ListVersionsOptions,
       ctx?: CoreContext,
       connection?: string,
-    ): Promise<ProjectVersion[]> {
+    ): Promise<Page<ProjectVersion>> {
       assertValidProjectKey(projectKey);
       const status = opts?.status ?? 'all';
       if (!['unreleased', 'released', 'archived', 'all'].includes(status)) {
@@ -435,22 +437,19 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
           'status must be one of unreleased, released, archived, all',
         );
       }
+      const startAt = opts?.startAt ?? 0;
+      if (!Number.isInteger(startAt) || startAt < 0) {
+        throw new JiraBridgeError('validation', 'startAt must be a non-negative integer');
+      }
+      const maxResults = opts?.maxResults ?? DEFAULT_VERSIONS_MAX_RESULTS;
+      if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_VERSIONS_MAX_RESULTS) {
+        throw new JiraBridgeError(
+          'validation',
+          `maxResults must be an integer between 1 and ${MAX_VERSIONS_MAX_RESULTS}`,
+        );
+      }
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
-      const versions = await profile.listVersions(projectKey, effectiveCtx);
-      const filtered = versions.filter((v) => {
-        if (status === 'unreleased') return !v.released && !v.archived;
-        if (status === 'released') return v.released && !v.archived;
-        if (status === 'archived') return v.archived;
-        return true;
-      });
-      return filtered.sort((a, b) => {
-        const dateA = a.releaseDate ?? a.startDate ?? '';
-        const dateB = b.releaseDate ?? b.startDate ?? '';
-        const byDate = dateB.localeCompare(dateA);
-        if (byDate !== 0) return byDate;
-        const byName = a.name.localeCompare(b.name);
-        return byName !== 0 ? byName : a.id.localeCompare(b.id);
-      });
+      return profile.listVersions({ projectKey, status, startAt, maxResults }, effectiveCtx);
     },
 
     async getVersionCounts(
