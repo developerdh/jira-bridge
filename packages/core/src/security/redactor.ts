@@ -212,6 +212,246 @@ const SKIP_METADATA_KEYS = new Set([
   'direction',
 ]);
 
+export interface MockEnvironmentOptions {
+  /** Additional exact (case-insensitive) words to keep verbatim. */
+  readonly allowedWords?: readonly string[];
+}
+
+const SAFE_ENV_WORDS = new Set([
+  'dev', 'sit', 'uat', 'prod', 'staging', 'stage', 'test', 'testing', 'local', 'localhost',
+  'windows', 'linux', 'macos', 'mac', 'chrome', 'firefox', 'safari', 'edge',
+  'ios', 'android', 'web', 'h5', 'pc', 'mobile', 'desktop', 'server', 'client',
+  'http', 'https', 'api', 'ui', 'ux', 'db', 'ci', 'cd', 'jira', 'default',
+  'true', 'false', 'yes', 'no', 'ok', 'na', 'none', 'null', 'beta', 'alpha', 'rc',
+  'release', 'master', 'main', 'develop', 'feature', 'bugfix', 'hotfix', 'cn', 'en',
+  'zh', 'us', 'eu', 'ap', 'amd64', 'arm64', 'x86', 'x64', 'utf8', 'json', 'yaml',
+]);
+
+const SAFE_SLASH_PAIRS = new Set([
+  'ios/android', 'android/ios', 'h5/web', 'web/h5', 'dev/sit', 'sit/uat', 'uat/prod',
+  'dev/test', 'dev/prod', 'sit/prod', 'mac/windows', 'windows/linux', 'linux/macos',
+  'client/server', 'frontend/backend', 'pc/mobile', 'web/mobile',
+]);
+
+const SHORT_VERSION_RE = /^v?\d{1,3}(?:\.\d{1,3}){1,3}$/i;
+const YEAR_OR_SHORT_NUM_RE = /^(?:(?:19|20)\d{2}|\d{1,5})$/;
+const URL_STOP = '\\s"\'<>?,，;；。！!()（）\\[\\]【】|\\u4e00-\\u9fff';
+const JDBC_URL_RE = new RegExp(`\\bjdbc:[^${URL_STOP}]+`, 'gi');
+const STD_URL_RE = new RegExp(
+  `\\b(?:https?|ftps?|redis|rediss|amqps?|mongodb(?:\\+srv)?|mysql|postgresql|postgres|ssh|smb|file|ldap|ldaps|ws|wss|tcp|udp):\\/\\/[^${URL_STOP}]+`,
+  'gi',
+);
+const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const IPV6_BRACKET_RE = /\[[0-9A-Fa-f:]{2,45}\](?::\d{1,5})?/g;
+const IPV6_BARE_RE = /(^|[^\w:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:\/\d{1,3})?)(?![0-9A-Za-z:])/g;
+const IPV4_RE = /(^|[^\d.])((?:\d{1,3}\s*\.\s*){3}\d{1,3}(?:\s*:\s*\d{1,5})?(?:\/\d{1,2})?)(?![\d.])/g;
+const HOST_PORT_RE = /\b([A-Za-z_][A-Za-z0-9_.-]{0,31}:\d{1,5})\b/g;
+const BARE_DOMAIN_RE = /\b((?:[A-Za-z0-9]{1,8}\.){1,4}[A-Za-z]{2,8})\b/g;
+const SLASH_PAIR_RE = /\b([A-Za-z0-9_.-]{1,24}\/[A-Za-z0-9_!@#$%^&*+~=-]{1,24})\b/g;
+const KEY_LABEL_RE =
+  /((?:\b(?:password|passwd|pwd|secret|token|api_?key|access_?key|user(?:name)?|login|port)\b|密码|口令|账号|用户名|端口)\s*[:= ]\s*)([^\s,，;；、。"'<>!?！？()（）\[\]【】]{2,64})/gi;
+const TOKEN_SCAN_RE = /\u0000P\d+\u0000|[A-Za-z0-9_!@#$%^&*+./~-]{2,}/g;
+const PLACEHOLDER_RESTORE_RE = /\u0000P(\d+)\u0000/g;
+
+function maskKeepEnds(token: string): string {
+  if (token.length < 5) return '***';
+  const first = token.match(/[A-Za-z0-9]/)?.[0] ?? '';
+  const last = [...token].reverse().join('').match(/[A-Za-z0-9]/)?.[0] ?? '';
+  return first && last ? `${first}***${last}` : '***';
+}
+
+function normalizeFullWidth(text: string): string {
+  return text
+    .replace(/[\uFF01-\uFF5E]/g, (ch) =>
+      ch === '（' || ch === '）' ? ch : String.fromCharCode(ch.charCodeAt(0) - 0xfee0),
+    )
+    .replace(/\u3000/g, ' ');
+}
+
+type ProtectFn = (match: string, ...args: unknown[]) => string;
+
+function maskIpv4(raw: string): string {
+  const trimmed = raw.trim();
+  if (/\s/.test(trimmed)) return '***';
+  const match = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:(\d{1,5}))?(\/(\d{1,2}))?$/);
+  if (!match) return '***';
+  const [, first, , , last, portPart, , cidrPart] = match;
+  return `${first}.*.*.${last}${portPart ? ':***' : ''}${cidrPart ? '/***' : ''}`;
+}
+
+function maskDomain(raw: string): string {
+  const parts = raw.split('.');
+  if (parts.length < 2) return maskKeepEnds(raw);
+  const firstCh = parts[0].match(/[A-Za-z0-9]/)?.[0] ?? '';
+  const maskedFirst = firstCh ? `${firstCh}***` : '***';
+  const last = parts[parts.length - 1];
+  return parts.length === 2 ? `${maskedFirst}.${last}` : `${maskedFirst}.***.${last}`;
+}
+
+function maskHost(raw: string): string {
+  if (!raw) return '***';
+  if (raw.startsWith('[') && raw.endsWith(']')) return '[***]';
+  if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(raw)) return maskIpv4(raw);
+  if (raw.includes('.')) return maskDomain(raw);
+  return maskKeepEnds(raw);
+}
+
+function maskUrl(raw: string): string {
+  const schemeIdx = raw.indexOf('://');
+  if (schemeIdx === -1) {
+    const colonIdx = raw.indexOf(':');
+    return colonIdx > 0 ? `${raw.slice(0, colonIdx + 1)}***` : '***';
+  }
+  const scheme = raw.slice(0, schemeIdx + 3);
+  const rest = raw.slice(schemeIdx + 3);
+  const pathMatch = rest.search(/[/?#]/);
+  const authority = pathMatch === -1 ? rest : rest.slice(0, pathMatch);
+  const suffix = pathMatch === -1 ? '' : rest.slice(pathMatch);
+
+  const atIdx = authority.lastIndexOf('@');
+  const userinfoPart = atIdx === -1 ? '' : '***@';
+  const hostPort = atIdx === -1 ? authority : authority.slice(atIdx + 1);
+
+  let host = hostPort;
+  let hasPort = false;
+  if (hostPort.startsWith('[')) {
+    const closeIdx = hostPort.indexOf(']');
+    if (closeIdx === -1) return `${scheme}${userinfoPart}***`;
+    host = hostPort.slice(0, closeIdx + 1);
+    hasPort = hostPort.slice(closeIdx + 1).startsWith(':');
+  } else {
+    const colonIdx = hostPort.lastIndexOf(':');
+    if (colonIdx !== -1) {
+      host = hostPort.slice(0, colonIdx);
+      hasPort = true;
+    }
+  }
+
+  let maskedSuffix = '';
+  if (suffix === '/') {
+    maskedSuffix = '/';
+  } else if (suffix.length > 0) {
+    maskedSuffix = suffix.startsWith('/') ? '/***' : '***';
+  }
+  return `${scheme}${userinfoPart}${maskHost(host)}${hasPort ? ':***' : ''}${maskedSuffix}`;
+}
+
+function maskEmail(raw: string): string {
+  const atIdx = raw.lastIndexOf('@');
+  if (atIdx === -1) return '***';
+  return `${maskKeepEnds(raw.slice(0, atIdx))}@${maskDomain(raw.slice(atIdx + 1))}`;
+}
+
+function maskHostPort(raw: string): string {
+  const colonIdx = raw.lastIndexOf(':');
+  if (colonIdx === -1) return maskHost(raw);
+  return `${maskHost(raw.slice(0, colonIdx))}:***`;
+}
+
+/**
+ * Structured Mock redaction for Jira's free-form `environment` field.
+ * High-confidence secrets are replaced with `[REDACTED:...]`; addresses
+ * preserve protocol/structure while masking middle segments, ports, paths,
+ * credentials, mixed tokens and long digit runs.
+ * Every regex is linear-time (bounded repetitions, no nested quantifiers).
+ */
+export function mockEnvironmentText(input: string, options?: MockEnvironmentOptions): string {
+  if (!input || typeof input !== 'string') return input;
+  const placeholders: string[] = [];
+  const protect = (value: string): string => {
+    const idx = placeholders.push(value) - 1;
+    return `\u0000P${idx}\u0000`;
+  };
+  const apply = (text: string, re: RegExp, replacement: string | ProtectFn): string =>
+    text.replace(re, ((match: string, ...args: unknown[]) => {
+      const next = typeof replacement === 'string' ? replacement : replacement(match, ...args);
+      return protect(next);
+    }) as never);
+
+  let out = input;
+
+  // 1. High-confidence secrets first: full [REDACTED:...] markers, never keep ends.
+  out = apply(out, PEM_PRIVATE_KEY_RE, '[REDACTED:PRIVATE_KEY]');
+  out = apply(out, AUTH_HEADER_RE, (_m, prefix: unknown) => `${String(prefix)}[REDACTED:TOKEN]`);
+  out = apply(out, JWT_RE, '[REDACTED:JWT]');
+  // Embedded URI/JDBC credentials are masked wholesale by the URL stage below,
+  // which naturally handles passwords containing '@' without authority offset drift.
+  for (const rule of PLATFORM_SECRET_RULES) {
+    out = apply(out, rule.re, rule.tag);
+  }
+  out = apply(
+    out,
+    KV_SECRET_RE,
+    ((
+      full: string,
+      prefix: string,
+      quote: string | undefined,
+      quotedVal: string | undefined,
+      bareVal: string | undefined,
+    ) => {
+      const isPwd = /password|passwd|pwd|密码|口令/i.test(prefix);
+      return redactKeyValueMatch(
+        full,
+        prefix,
+        quote,
+        quotedVal,
+        bareVal,
+        isPwd ? '[REDACTED:PASSWORD]' : '[REDACTED:SECRET]',
+        2,
+      );
+    }) as ProtectFn,
+  );
+  out = apply(
+    out,
+    KV_TOKEN_RE,
+    ((
+      full: string,
+      prefix: string,
+      quote: string | undefined,
+      quotedVal: string | undefined,
+      bareVal: string | undefined,
+    ) => redactKeyValueMatch(full, prefix, quote, quotedVal, bareVal, '[REDACTED:TOKEN]', 8)) as ProtectFn,
+  );
+
+  // 2. Full-width ASCII normalization to prevent full-width bypasses.
+  out = normalizeFullWidth(out);
+
+  // 3. Structured addresses and identifiers (preserve protocol/anchor segments).
+  out = apply(out, JDBC_URL_RE, (m) => maskUrl(m));
+  out = apply(out, STD_URL_RE, (m) => maskUrl(m));
+  out = apply(out, EMAIL_RE, (m) => maskEmail(m));
+  out = apply(out, IPV6_BRACKET_RE, (m) => (m.includes(']:') ? '[***]:***' : '[***]'));
+  out = apply(out, IPV6_BARE_RE, (_m, prefix: unknown) => `${String(prefix)}***`);
+  out = apply(out, IPV4_RE, (_m, prefix: unknown, addr: unknown) => `${String(prefix)}${maskIpv4(String(addr))}`);
+  out = apply(out, HOST_PORT_RE, (m) => maskHostPort(m));
+  out = apply(out, BARE_DOMAIN_RE, (m) => maskDomain(m));
+
+  // 4. Slash credential pairs and key-labeled values (preserving safe env pairs).
+  out = apply(out, SLASH_PAIR_RE, (match) =>
+    SAFE_SLASH_PAIRS.has(match.toLowerCase()) ? match : '***',
+  );
+  out = apply(out, KEY_LABEL_RE, (_m, prefix: unknown) => {
+    const label = String(prefix).trimEnd().replace(/[:=]$/, '');
+    return `${label}:***`;
+  });
+
+  // 5. Remaining token fallback: allow safe words / short versions, mask everything else.
+  const allowed = new Set(SAFE_ENV_WORDS);
+  for (const word of options?.allowedWords ?? []) allowed.add(word.toLowerCase());
+  out = out.replace(TOKEN_SCAN_RE, (token) => {
+    if (/^\u0000P\d+\u0000$/.test(token)) return token;
+    const lower = token.toLowerCase();
+    if (allowed.has(lower) || SHORT_VERSION_RE.test(token) || YEAR_OR_SHORT_NUM_RE.test(token)) {
+      return token;
+    }
+    return maskKeepEnds(token);
+  });
+
+  return out.replace(PLACEHOLDER_RESTORE_RE, (_m, idx: string) => placeholders[Number(idx)] ?? '***');
+}
+
+const ENVIRONMENT_FIELD_NAMES = new Set(['environment']);
+
 /**
  * Recursively redacts sensitive text inside structured tool output DTOs,
  * skipping immutable metadata fields and preserving normal attachment URLs.
@@ -226,11 +466,19 @@ export function redactToolValue<T>(value: T, options?: RedactOptions): T {
   if (Array.isArray(value)) {
     return value.map((item) => redactToolValue(item, options)) as unknown as T;
   }
+  const record = value as Record<string, unknown>;
+  if (isEnvironmentFieldDescriptor(record)) {
+    return redactEnvironmentFieldObject(record, options) as unknown as T;
+  }
 
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(record)) {
     if (SKIP_METADATA_KEYS.has(k)) {
       out[k] = v;
+    } else if (ENVIRONMENT_FIELD_NAMES.has(k) && typeof v === 'string') {
+      out[k] = mockEnvironmentText(v);
+    } else if (ENVIRONMENT_FIELD_NAMES.has(k) && v && typeof v === 'object') {
+      out[k] = redactEnvironmentFieldObject(v as Record<string, unknown>, options);
     } else if (k === 'content' && typeof v === 'string') {
       out[k] = redactUrlOnly(v, options);
     } else {
@@ -238,4 +486,25 @@ export function redactToolValue<T>(value: T, options?: RedactOptions): T {
     }
   }
   return out as T;
+}
+
+function isEnvironmentFieldDescriptor(obj: Record<string, unknown>): boolean {
+  const name = obj.id ?? obj.name ?? obj.field;
+  return ENVIRONMENT_FIELD_NAMES.has(typeof name === 'string' ? name : '') &&
+    typeof obj.value === 'string';
+}
+
+function redactEnvironmentFieldObject(
+  obj: Record<string, unknown>,
+  options?: RedactOptions,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (k === 'value' && typeof v === 'string') {
+      out[k] = mockEnvironmentText(v);
+    } else {
+      out[k] = redactToolValue(v, options);
+    }
+  }
+  return out;
 }

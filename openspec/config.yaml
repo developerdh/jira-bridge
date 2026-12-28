@@ -5,7 +5,7 @@ context: |
   - prepack 将 docs/core-contract.md 与 docs/shared/07-config-and-constraints.md 两份规范文件复制到 packages/core 包根目录随 @jira-bridge/core 同版本发布（C-15）。
   - core 零 dsh/agent 依赖，单向依赖 壳 → core，不出现工作区/分组/会话等壳概念；requestScope 为不透明值（C-01、C-02）。
   - 首期仅实装 Jira DC v8.21.0 / REST v2；工具全集为 17 个，见 core-contract.md；错误由业务层 throw JiraBridgeError、ToolDefinition.execute 返回 ToolResult。
-  - 当前版本 0.1.1，本地依赖接入；跨仓版本以壳 package.json 精确依赖为准（C-15）。
+  - 当前版本 0.1.2，本地依赖接入；跨仓版本以壳 package.json 精确依赖为准（C-15）。
   - 非回环 MCP 在 initialize 与 tools/call 强制携带 X-Jira-PAT 且不存会话、绑定会话 baseUrl（DELETE/notifications/initialized/tools/list/ping 豁免）；会话 session.ttlMs 默认 1800000、session.maxSessions 默认 100 可配置；服务器模式 connections 仅作地址白名单（C-12、C-13）。
   - Node >= 22、pnpm >= 10。
 

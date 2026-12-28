@@ -1,6 +1,6 @@
 # @jira-bridge/core 对外契约
 
-本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。当前版本 `0.1.1`。
+本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。当前版本 `0.1.2`。
 
 ## 连接与执行上下文
 
@@ -149,11 +149,26 @@ function createJiraCore(options?: CoreOptions): JiraCore;
 ```
 
 - `JiraBridgeError`：profile、query 校验与 service 层统一 `throw JiraBridgeError`；未知异常在抛出前归一化为 `internal`。
-- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。成功返回前，对面向 AI/MCP 的工具输出正文统一执行高置信度敏感信息脱敏（私钥块、认证头、JWT、带密码连接串、主流平台固定前缀密钥、高确定性中英文键值密码/令牌及已知 PAT 明文，跳过元数据键与占位符）；core Service 能力层（`core.getIssue` 等）保留原文供面向用户的只读面板 UI 展示。
+- `ToolDefinition.execute`：唯一错误捕获边界——捕获 `JiraBridgeError`（及其他异常归一为 `internal`）并返回 `ToolResult`；参数 JSON Schema 校验失败同样产出 `validation` 的 `ToolResult`。成功返回前，对面向 AI/MCP 的工具输出正文统一执行高置信度敏感信息脱敏（私钥块、认证头、JWT、带密码连接串、主流平台固定前缀密钥、高确定性中英文键值密码/令牌及已知 PAT 明文，跳过元数据键与占位符）；对 `environment` 字段（含顶层 `Issue.environment` 与自描述 `fields.environment` 的 `{ id: 'environment', value }`）额外执行结构化 Mock 脱敏；core Service 能力层（`core.getIssue` 等）保留原文供面向用户的只读面板 UI 展示。
 - 壳只做包装：dsh 路由映射为统一信封；MCP 映射 `ok:false` 为 `isError: true` 的 text content block（含 `code`/`message`/`detail?`），`void` 结果映射为空文本 content block。
 - core 导出 `TOOL_INPUT_SCHEMAS: Record<string, JsonSchema>`，内容与下文 17 个工具的规范 Schema 一致，供两壳直接复用；`validateToolInput(toolName, input, schema)` 为共享的外部输入校验入口（支持 `enum` 等 JSON Schema 子集）。
 
 三个新增服务 `listVersions` / `getVersionCounts` / `getActivity` 为无状态纯只读方法：不持有跨请求缓存、翻批缓冲或工作区/会话概念（C-01、C-02）；同一 `CoreContext` 的连接解析、`boundBaseUrl` 校验与错误归一化规则与既有服务完全一致。
+
+### AI 工具出口 `environment` 字段结构化 Mock 脱敏（0.1.2）
+
+导出 `mockEnvironmentText(input, options?: { allowedWords?: readonly string[] }): string`，供外壳客户端对齐语义；所有正则线性无回溯（ReDoS-safe），仅作用于 AI/MCP 工具输出，不改动 Jira 原始数据。分层规则：
+
+1. **高置信度密钥全屏蔽**：复用私钥块、`Authorization` 头、JWT、平台固定前缀密钥与高确定性键值密码/令牌规则，输出 `[REDACTED:...]`，**不留首尾字符**。
+2. **全角归一化**：将全角 ASCII（保留中文括号 `（）`）与全角空格映射为半角，阻断全角绕过。
+3. **结构化地址**：按 `jdbc:` URL → 标准协议 URL（以空白/引号/标点/CJK 为终止符，authority 按 `lastIndexOf('@')` 拆分以支持密码内含 `@`）→ 邮箱 → IPv6（含压缩与 `[addr]:port`）→ IPv4（含 `:port`、CIDR 与空格拆分）→ 裸 `host:port` → 限定层数裸域名顺序识别，统一替换为固定 `***`。
+4. **标签与账密对**：中英文高置信度键标签（`:`/`：`/`=`/空格分隔，含 `端口`/`port`）值固定 `***`；非白名单斜杠账密对替换为 `***`，放行 `iOS/Android`、`H5/Web` 等安全环境词对。
+5. **兜底 token**：安全环境词白名单（`dev`/`sit`/`uat`/`prod`/`windows`/`chrome`/`ios`/`android` 等）与短版本号（`128`、`v2.3.1`、`2026`）原样保留；其余 token 长度 `< 5` 全屏蔽为 `***`，长度 `>= 5` 仅保留首尾各 1 位字母/数字并以 `***` 填充；`>= 6` 位纯数字串同样处理。
+
+**已知固有边界**（正则无法在无上下文条件下 100% 区分）：
+1. 无前缀且恰好等于白名单英文词的裸密码（如裸写 `test`）；
+2. 无前缀的 4 位纯数字短口令（如 `9527`），`>= 6` 位纯数字已稳定拦截；
+3. 刻意拆成单字母空格的绕过写法（如 `a d m i n / p a s s`）。
 
 ## Version Profile
 

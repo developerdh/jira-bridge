@@ -57,4 +57,4 @@ core 是与 agent 无关的 Jira 能力层，不持有配置文件、不依赖�
 ## 归一化与打包
 
 - 状态、字段、富文本、附件与 DTO 类型规则见 `core-contract.md`；`Attachment.content` 相对路径按连接 `baseUrl` 绝对化。
-- 版本 `0.1.1`；prepack 步骤把 `docs/core-contract.md`、`docs/shared/07-config-and-constraints.md` 两份规范文件复制到 `packages/core` 包根目录，随 `@jira-bridge/core` 同版本发布（C-15）。
+- 版本 `0.1.2`；prepack 步骤把 `docs/core-contract.md`、`docs/shared/07-config-and-constraints.md` 两份规范文件复制到 `packages/core` 包根目录，随 `@jira-bridge/core` 同版本发布（C-15）。

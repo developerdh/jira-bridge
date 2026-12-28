@@ -125,8 +125,10 @@ export { TOOL_INPUT_SCHEMAS } from './tools/schemas.js';
 export { validateToolInput } from './tools/schemaValidator.js';
 export { createToolRegistry } from './tools/registry.js';
 export {
+  mockEnvironmentText,
   redactSensitiveText,
   redactToolValue,
+  type MockEnvironmentOptions,
   type RedactOptions,
 } from './security/redactor.js';
 

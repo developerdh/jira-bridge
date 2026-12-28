@@ -60,6 +60,7 @@ for (const tool of core.tools.list()) {
 
 - `@jira-bridge/core/core-contract.md`：对外契约（DTO、Ports、CoreContext、17 工具 Schema、错误码与上限）
 - 0.1.1 新增无状态服务 `listVersions`、`getVersionCounts`、`getActivity`（返回 `Page<ProjectVersion>`、`VersionIssueCounts`、`ActivityPage`），对应工具 `jira_list_versions`、`jira_get_version_counts`、`jira_get_activity`。
+- 0.1.2 新增 `mockEnvironmentText`，对 AI 工具出口 `environment` 字段执行结构化 Mock 脱敏并导出。
 - `@jira-bridge/core/07-config-and-constraints.md`：跨仓配置归属与 `C-01`~`C-15` 硬约束
 
 ## License

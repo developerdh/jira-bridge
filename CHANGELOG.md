@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
+### 新增
+
+- `@jira-bridge/core` 与 `@jira-bridge/mcp-server` 同步升级至 `0.1.2`。
+- 新增导出 `mockEnvironmentText`，并在 `redactToolValue` 中对 `environment` 字段（含顶层与自描述 `fields.environment`）应用结构化 Mock 脱敏：高置信度密钥全屏蔽为 `[REDACTED:...]`，地址、账密、版本号等按白名单与长度规则打码为固定 `***` 或 `首***尾`，正则线性无回溯；同步更新 `core-contract.md` 与 3 类已知固有边界。
+
 ## [0.1.1] - 2026-12-27
 
 ### 新增
