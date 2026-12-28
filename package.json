@@ -13,7 +13,7 @@
     "test": "vitest run",
     "check:boundary": "node scripts/check-boundary.mjs",
     "verify:core": "pnpm --filter @jira-bridge/core typecheck && pnpm --filter @jira-bridge/core build && pnpm check:boundary && pnpm --filter @jira-bridge/core test",
-    "verify:all": "pnpm typecheck && pnpm build && pnpm check:boundary && pnpm test"
+    "verify:all": "pnpm build && pnpm typecheck && pnpm check:boundary && pnpm test"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",
