@@ -7,11 +7,11 @@ Exposes core Jira tools over MCP with strict argument validation, direct query-s
 ## Requirements
 
 ### Requirement: 工具列表与调用映射
-系统 SHALL 从 core 工具注册与注册策略派生 `tools/list` 与 `tools/call`，输出 14 个核心定义经 `ToolSelectionPolicy` 过滤后的工具集（默认全量 14 个），`inputSchema` 与 `core-contract.md` 规范 JSON Schema 一致。
+系统 SHALL 从 core 工具注册与注册策略派生 `tools/list` 与 `tools/call`，输出 17 个核心定义经 `ToolSelectionPolicy` 过滤后的工具集（默认全量 17 个），`inputSchema` 与 `core-contract.md` 规范 JSON Schema 一致。
 
 #### Scenario: 列出工具
 - **WHEN** MCP 客户端请求工具列表且注册策略为默认全量
-- **THEN** 返回 14 个工具清单且每项 `inputSchema` 与 `core-contract.md` 一致
+- **THEN** 返回 17 个工具清单且每项 `inputSchema` 与 `core-contract.md` 一致
 
 #### Scenario: 调用工具
 - **WHEN** MCP 客户端调用已列出工具
