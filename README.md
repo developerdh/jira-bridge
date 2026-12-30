@@ -2,24 +2,26 @@
 
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-面向 Jira Data Center（REST API v2）的 Agent 无关能力层，包含核心库 `@jira-bridge/core` 与选装 Streamable HTTP 服务 `@jira-bridge/mcp-server`。统一提供 17 个结构化 Jira 工具与稳定对外契约，内置 PAT 鉴权、多连接与 `boundBaseUrl` 凭据地址隔离，供 [`dsh-jira-panel`](https://github.com/developerdh/dsh-jira-panel) 等插件壳或任意 MCP 客户端共用。
+面向 Jira Data Center（当前接入基于 v8.21 REST API v2）的 Agent 无关能力层，包含核心库 `@jira-bridge/core` 与选装 Streamable HTTP 服务 `@jira-bridge/mcp-server`。统一提供 19 个结构化 Jira 工具、输出脱敏与稳定对外契约，内置 PAT 鉴权、多连接与 `boundBaseUrl` 凭据隔离，供 [`dsh-jira-panel`](https://github.com/developerdh/dsh-jira-panel) 等插件壳或任意 MCP 客户端共用。
 
-> Agent-independent Jira Data Center (REST API v2) capability layer: `@jira-bridge/core` (17 typed tools, PAT auth, multi-connection & credential isolation) and optional `@jira-bridge/mcp-server` (Streamable HTTP MCP endpoint).
+> Agent-independent Jira Data Center (v8.21 REST API v2) capability layer: `@jira-bridge/core` (19 typed tools, time tracking & worklogs, output redaction, PAT auth & credential isolation) and optional `@jira-bridge/mcp-server` (Streamable HTTP MCP endpoint).
 
 ## 包含的包
 
 | 包名 | 说明 | 文档 |
 |---|---|---|
-| `@jira-bridge/core` | 零运行期外部依赖的核心库：Jira REST API v2 客户端、DTO 归一化、17 个工具与规范 JSON Schema、可选 Port 注入 | [packages/core/README.md](./packages/core/README.md) |
-| `@jira-bridge/mcp-server` | 选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），提供强制会话管理、两层鉴权（`Authorization` + `X-Jira-PAT`）与 CORS 白名单 | [packages/mcp-server/README.md](./packages/mcp-server/README.md) |
+| `@jira-bridge/core` | 零运行期外部依赖核心库：Jira v8.21 REST API v2 客户端、DTO 归一化、19 个工具与规范 Schema、输出脱敏、可选 Port 注入 | [packages/core/README.md](./packages/core/README.md) |
+| `@jira-bridge/mcp-server` | 选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），提供会话管理、两层鉴权（`Authorization` + `X-Jira-PAT`）与 CORS 白名单 | [packages/mcp-server/README.md](./packages/mcp-server/README.md) |
 
-## 核心能力（17 个工具）
+## 核心能力（19 个工具）
 
-- **只读查询（`read`）**：`jira_search_issues`、`jira_get_issue`、`jira_get_comments`、`jira_get_transitions`、`jira_search_users`、`jira_get_myself`、`jira_get_version_counts`、`jira_get_activity`
-- **受控写入（`write`）**：`jira_add_comment`、`jira_transition_issue`（内置必填字段本地校验与 `hasDefaultValue` 豁免）、`jira_assign_issue`
-- **元数据查询（`metadata`）**：`jira_list_projects`、`jira_list_statuses`、`jira_list_fields`、`jira_list_issuetypes`、`jira_get_createmeta`、`jira_list_versions`
+| 类别 | 工具清单 | 能力摘要 |
+|---|---|---|
+| **只读查询（`read`，9 个）** | `jira_search_issues`、`jira_get_issue`、`jira_get_comments`、`jira_get_worklogs`、`jira_get_transitions`、`jira_search_users`、`jira_get_myself`、`jira_get_version_counts`、`jira_get_activity` | JQL 搜索、Issue 详情（含 `timeTracking`）、评论与工作日志、流转选项、用户、版本计数与活动流 |
+| **受控写入（`write`，4 个）** | `jira_add_comment`、`jira_add_worklog`、`jira_transition_issue`、`jira_assign_issue` | 新增评论、单次直写工作日志、带必填字段校验的状态流转、指派经办人 |
+| **元数据（`metadata`，6 个）** | `jira_list_projects`、`jira_list_statuses`、`jira_list_fields`、`jira_list_issuetypes`、`jira_get_createmeta`、`jira_list_versions` | 项目、状态、字段目录、问题类型、创建元数据与发布版本列表 |
 
-完整入参 JSON Schema、DTO 定义、错误码与数值上限见 [docs/core-contract.md](./docs/core-contract.md)。
+工具返回在送入模型上下文前自动执行敏感信息脱敏（并对 `environment` 字段做结构化 Mock）。完整入参 Schema、DTO、错误码与数值上限见 **[docs/core-contract.md](./docs/core-contract.md)**。
 
 ## 快速上手
 
@@ -89,7 +91,7 @@ pnpm verify:core
 
 | 文档 | 内容 |
 |---|---|
-| [docs/core-contract.md](./docs/core-contract.md) | `@jira-bridge/core` 对外契约（DTO、Ports、17 工具规范 Schema、错误码），随包同版本发布 |
+| [docs/core-contract.md](./docs/core-contract.md) | `@jira-bridge/core` 对外契约（DTO、Ports、19 工具规范 Schema、脱敏规则与错误码），随包同版本发布 |
 | [docs/shared/README.md](./docs/shared/README.md) | 跨仓权威设计基线与架构总览 |
 | [docs/shared/07-config-and-constraints.md](./docs/shared/07-config-and-constraints.md) | 跨仓配置归属与 `C-01`~`C-15` 硬约束 |
 | [docs/core-design.md](./docs/core-design.md) | `@jira-bridge/core` 内部实现设计 |

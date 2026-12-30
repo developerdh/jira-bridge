@@ -322,6 +322,8 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `jira_list_versions` | metadata | `projectKey: string`、`status?`（`unreleased` / `released` / `archived` / `all`，默认 `all`）、`startAt?`（默认 0）、`maxResults?`（默认 20，1~100）、`connection?` | `Page<ProjectVersion>` |
 | `jira_get_version_counts` | read | `versionId: string`、`connection?` | `VersionIssueCounts` |
 | `jira_get_activity` | read | `scope: JiraQueryScope`、`startAt?`（默认 0）、`maxIssues?`（默认 15，1~30）、`maxEvents?`（默认 100，1~500）、`types?`（`ActivityEventType[]`）、`connection?` | `ActivityPage` |
+| `jira_get_worklogs` | read | `key: string`、`connection?` | `Worklog[]`（上限 200 条） |
+| `jira_add_worklog` | write | `key: string`、`timeSpent?` / `timeSpentSeconds?`（二选一）、`started?`（ISO-8601）、`comment?`（≤32000，非评论）、`adjustEstimate?`（`auto` / `leave` / `new` / `manual`）、`newEstimate?`、`reduceBy?`、`visibility?`、`connection?` | `Worklog`（单次直写 `POST`，无需前置查询） |
 
 ### 工具输入 JSON Schema（规范定义）
 

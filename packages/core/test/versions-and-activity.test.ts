@@ -464,7 +464,7 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
       expect(def.inputSchema.additionalProperties).toBe(false);
       expect((def.inputSchema.properties as Record<string, unknown>).connection).toBeDefined();
     }
-    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(17);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(19);
     expect(core.tools.get('jira_list_versions')!.group).toBe('metadata');
     expect(core.tools.get('jira_get_version_counts')!.group).toBe('read');
     expect(core.tools.get('jira_get_activity')!.group).toBe('read');

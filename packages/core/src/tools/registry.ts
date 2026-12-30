@@ -1,4 +1,5 @@
 import type {
+  AddWorklogInput,
   GetActivityOptions,
   ListVersionsOptions,
   AssignIssueInput,
@@ -101,6 +102,46 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
         services.addComment(
           args.key as string,
           args.body as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_get_worklogs',
+      'read',
+      'List worklogs on a Jira issue (up to 200 entries).',
+      ['worklog.read'],
+      (args, ctx) =>
+        services.getWorklogs(
+          args.key as string,
+          ctx,
+          args.connection as string | undefined,
+        ),
+    ),
+    defineTool(
+      'jira_add_worklog',
+      'write',
+      'Log work directly on a Jira issue without pre-fetching worklogs or issue details. Provide either timeSpent (e.g. "2h 30m") or timeSpentSeconds, plus optional started timestamp, comment (stored on the worklog only, NOT as an issue comment), adjustEstimate (auto|leave|new|manual), and visibility.',
+      ['worklog.write'],
+      (args, ctx) =>
+        services.addWorklog(
+          args.key as string,
+          {
+            ...(args.timeSpent !== undefined ? { timeSpent: args.timeSpent as string } : {}),
+            ...(args.timeSpentSeconds !== undefined
+              ? { timeSpentSeconds: args.timeSpentSeconds as number }
+              : {}),
+            ...(args.started !== undefined ? { started: args.started as string } : {}),
+            ...(args.comment !== undefined ? { comment: args.comment as string } : {}),
+            ...(args.adjustEstimate !== undefined
+              ? { adjustEstimate: args.adjustEstimate as AddWorklogInput['adjustEstimate'] }
+              : {}),
+            ...(args.newEstimate !== undefined ? { newEstimate: args.newEstimate as string } : {}),
+            ...(args.reduceBy !== undefined ? { reduceBy: args.reduceBy as string } : {}),
+            ...(args.visibility !== undefined
+              ? { visibility: args.visibility as AddWorklogInput['visibility'] }
+              : {}),
+          },
           ctx,
           args.connection as string | undefined,
         ),

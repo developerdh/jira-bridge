@@ -1,6 +1,7 @@
 import type {
   ActivityEventType,
   ActivityPage,
+  AddWorklogInput,
   AssignIssueInput,
   Comment,
   CoreContext,
@@ -20,11 +21,16 @@ import type {
   Transition,
   User,
   VersionIssueCounts,
+  Worklog,
 } from '../dto/types.js';
 import { JiraBridgeError } from '../errors/index.js';
 import { resolveExecutionContext } from '../ports/index.js';
 import { createDcV821Profile, type InternalDcV821Profile } from '../profile/dcV821Profile.js';
-import { toPublicField, type FieldCatalogEntry } from '../profile/normalizers.js';
+import {
+  formatJiraStartedTimestamp,
+  toPublicField,
+  type FieldCatalogEntry,
+} from '../profile/normalizers.js';
 import { FieldCatalogCache, validateExplicitFields } from '../query/fieldCache.js';
 import {
   assertValidIssueKey,
@@ -56,6 +62,13 @@ export interface JiraServiceLayer {
   getIssue(key: string, fields?: string[], ctx?: CoreContext, connection?: string): Promise<Issue>;
   getComments(key: string, ctx?: CoreContext, connection?: string): Promise<Comment[]>;
   addComment(key: string, body: string, ctx?: CoreContext, connection?: string): Promise<Comment>;
+  getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]>;
+  addWorklog(
+    key: string,
+    input: AddWorklogInput,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<Worklog>;
   getTransitions(key: string, ctx?: CoreContext, connection?: string): Promise<Transition[]>;
   transitionIssue(
     key: string,
@@ -246,6 +259,111 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       }
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
       return profile.addComment(key, body, effectiveCtx);
+    },
+
+    async getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]> {
+      assertValidIssueKey(key);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.getWorklogs(key, effectiveCtx);
+    },
+
+    async addWorklog(
+      key: string,
+      input: AddWorklogInput,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Worklog> {
+      assertValidIssueKey(key);
+      const hasTimeSpent =
+        typeof input.timeSpent === 'string' && input.timeSpent.trim().length > 0;
+      const hasTimeSpentSeconds =
+        typeof input.timeSpentSeconds === 'number' &&
+        Number.isInteger(input.timeSpentSeconds) &&
+        input.timeSpentSeconds > 0;
+      if (hasTimeSpent === hasTimeSpentSeconds) {
+        throw new JiraBridgeError(
+          'validation',
+          'Provide exactly one of timeSpent (non-empty duration string, e.g. "2h 30m") or timeSpentSeconds (positive integer)',
+        );
+      }
+
+      const adjustEstimate = input.adjustEstimate ?? 'auto';
+      if (
+        adjustEstimate !== 'auto' &&
+        adjustEstimate !== 'leave' &&
+        adjustEstimate !== 'new' &&
+        adjustEstimate !== 'manual'
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          'adjustEstimate must be one of auto, leave, new, manual',
+        );
+      }
+      if (
+        adjustEstimate === 'new' &&
+        (typeof input.newEstimate !== 'string' || input.newEstimate.trim().length === 0)
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          'newEstimate is required when adjustEstimate is "new"',
+        );
+      }
+      if (
+        adjustEstimate === 'manual' &&
+        (typeof input.reduceBy !== 'string' || input.reduceBy.trim().length === 0)
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          'reduceBy is required when adjustEstimate is "manual"',
+        );
+      }
+      if (
+        input.comment !== undefined &&
+        (typeof input.comment !== 'string' ||
+          input.comment.length < 1 ||
+          input.comment.length > MAX_COMMENT_LENGTH ||
+          input.comment.trim().length === 0)
+      ) {
+        throw new JiraBridgeError(
+          'validation',
+          `Worklog comment must be 1..${MAX_COMMENT_LENGTH} characters and not whitespace-only`,
+        );
+      }
+      const normalizedStarted =
+        input.started !== undefined ? formatJiraStartedTimestamp(input.started) : undefined;
+      if (input.visibility !== undefined) {
+        if (
+          (input.visibility.type !== 'group' && input.visibility.type !== 'role') ||
+          typeof input.visibility.value !== 'string' ||
+          input.visibility.value.trim().length === 0
+        ) {
+          throw new JiraBridgeError(
+            'validation',
+            'visibility must specify type ("group" | "role") and a non-empty value',
+          );
+        }
+      }
+
+      const normalizedInput: AddWorklogInput = {
+        ...(hasTimeSpent ? { timeSpent: input.timeSpent!.trim() } : {}),
+        ...(hasTimeSpentSeconds ? { timeSpentSeconds: input.timeSpentSeconds } : {}),
+        ...(normalizedStarted !== undefined ? { started: normalizedStarted } : {}),
+        ...(input.comment !== undefined ? { comment: input.comment } : {}),
+        adjustEstimate,
+        ...(adjustEstimate === 'new' ? { newEstimate: input.newEstimate!.trim() } : {}),
+        ...(adjustEstimate === 'manual' ? { reduceBy: input.reduceBy!.trim() } : {}),
+        ...(input.visibility !== undefined
+          ? {
+              visibility: {
+                type: input.visibility.type,
+                value: input.visibility.value.trim(),
+              },
+            }
+          : {}),
+      };
+
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.addWorklog(key, normalizedInput, effectiveCtx);
     },
 
     async getTransitions(

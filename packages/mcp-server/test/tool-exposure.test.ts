@@ -67,8 +67,8 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
       name: string;
       inputSchema: unknown;
     }>;
-    expect(tools).toHaveLength(17);
-    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(17);
+    expect(tools).toHaveLength(19);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(19);
     for (const t of tools) {
       expect(t.inputSchema).toEqual(TOOL_INPUT_SCHEMAS[t.name]);
     }

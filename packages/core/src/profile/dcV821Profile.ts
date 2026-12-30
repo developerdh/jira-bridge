@@ -2,6 +2,7 @@ import type {
   ActivityIssueRecord,
   ActivitySearchPage,
   ActivitySearchRequest,
+  AddWorklogInput,
   Comment,
   CoreContext,
   CreateMeta,
@@ -23,6 +24,7 @@ import type {
   User,
   VersionIssueCounts,
   VersionStatusFilter,
+  Worklog,
 } from '../dto/types.js';
 import { JiraBridgeError } from '../errors/index.js';
 import { noopLogger, normalizeBaseUrl } from '../ports/index.js';
@@ -32,6 +34,7 @@ import {
   DETAIL_BASE_FIELDS,
   LIST_BASE_FIELDS,
   dedupeStatuses,
+  formatJiraStartedTimestamp,
   normalizeActivityIssue,
   normalizeComment,
   normalizeFieldCatalogEntry,
@@ -44,15 +47,18 @@ import {
   normalizeTransition,
   normalizeUser,
   normalizeVersionCounts,
+  normalizeWorklog,
   toPublicField,
   type FieldCatalogEntry,
 } from './normalizers.js';
 
 export const MAX_COMMENTS_LIMIT = 200;
+export const MAX_WORKLOGS_LIMIT = 200;
 export const MAX_SEARCH_TIMEOUT_MS = 30000;
 export const VERSION_SCAN_PAGE_SIZE = 50;
 export const MAX_VERSION_SCAN_PAGES = 50;
 const COMMENTS_PAGE_SIZE = 100;
+const WORKLOGS_PAGE_SIZE = 100;
 
 function matchesVersionStatus(v: ProjectVersion, status: VersionStatusFilter): boolean {
   if (status === 'unreleased') return !v.released && !v.archived;
@@ -172,7 +178,7 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
     async getIssue(key: string, fields: string[] | undefined, ctx: CoreContext): Promise<Issue> {
       const fieldsParam = fields
         ? Array.from(new Set([...DETAIL_BASE_FIELDS, ...fields])).join(',')
-        : '*navigable,attachment';
+        : '*navigable,attachment,timetracking';
 
       const data = await request<unknown>(
         'GET',
@@ -237,6 +243,85 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
         ctx,
       });
       return normalizeComment(data);
+    },
+
+    async getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]> {
+      const worklogs: Worklog[] = [];
+      let startAt = 0;
+      let total = Infinity;
+
+      while (worklogs.length < MAX_WORKLOGS_LIMIT && startAt < total) {
+        const remaining = MAX_WORKLOGS_LIMIT - worklogs.length;
+        const pageSize = Math.min(WORKLOGS_PAGE_SIZE, remaining);
+        const data = await request<{
+          worklogs?: unknown[];
+          total?: number;
+          startAt?: number;
+          maxResults?: number;
+        }>(
+          'GET',
+          `/issue/${encodeURIComponent(key)}/worklog?startAt=${startAt}&maxResults=${pageSize}`,
+          { ctx },
+        );
+
+        const batch = Array.isArray(data.worklogs) ? data.worklogs : [];
+        total = typeof data.total === 'number' ? data.total : startAt + batch.length;
+
+        for (const rawWorklog of batch) {
+          if (worklogs.length >= MAX_WORKLOGS_LIMIT) break;
+          worklogs.push(normalizeWorklog(rawWorklog));
+        }
+
+        if (batch.length === 0) {
+          break;
+        }
+        startAt += batch.length;
+      }
+
+      if (Number.isFinite(total) && total > MAX_WORKLOGS_LIMIT) {
+        logger.warn(
+          `Worklogs for ${key} truncated at ${MAX_WORKLOGS_LIMIT} of ${total} total worklogs`,
+          { key, total, limit: MAX_WORKLOGS_LIMIT },
+        );
+      }
+
+      return worklogs;
+    },
+
+    async addWorklog(key: string, input: AddWorklogInput, ctx: CoreContext): Promise<Worklog> {
+      const adjustEstimate = input.adjustEstimate ?? 'auto';
+      const params = new URLSearchParams({ adjustEstimate });
+      if (adjustEstimate === 'new' && input.newEstimate !== undefined) {
+        params.set('newEstimate', input.newEstimate);
+      } else if (adjustEstimate === 'manual' && input.reduceBy !== undefined) {
+        params.set('reduceBy', input.reduceBy);
+      }
+
+      const payload: Record<string, unknown> = {};
+      if (input.timeSpent !== undefined) {
+        payload.timeSpent = input.timeSpent;
+      } else if (input.timeSpentSeconds !== undefined) {
+        payload.timeSpentSeconds = input.timeSpentSeconds;
+      }
+      if (input.started !== undefined) {
+        payload.started = formatJiraStartedTimestamp(input.started);
+      }
+      if (input.comment !== undefined) {
+        payload.comment = input.comment;
+      }
+      if (input.visibility !== undefined) {
+        payload.visibility = {
+          type: input.visibility.type,
+          value: input.visibility.value,
+        };
+      }
+
+      const data = await request<unknown>(
+        'POST',
+        `/issue/${encodeURIComponent(key)}/worklog?${params.toString()}`,
+        { body: payload, ctx },
+      );
+      return normalizeWorklog(data);
     },
 
     async getTransitions(key: string, ctx: CoreContext): Promise<Transition[]> {

@@ -172,6 +172,47 @@ export interface Comment {
   updated: string;
 }
 
+export interface TimeTracking {
+  originalEstimate?: string;
+  remainingEstimate?: string;
+  timeSpent?: string;
+  originalEstimateSeconds?: number;
+  remainingEstimateSeconds?: number;
+  timeSpentSeconds?: number;
+}
+
+export interface WorklogVisibility {
+  type: 'group' | 'role';
+  value: string;
+}
+
+export interface Worklog {
+  id: string;
+  author?: User;
+  updateAuthor?: User;
+  comment: string;
+  commentFormat?: 'plain' | 'wiki' | 'adf';
+  created: string;
+  updated: string;
+  started: string;
+  timeSpent: string;
+  timeSpentSeconds: number;
+  visibility?: WorklogVisibility;
+}
+
+export type WorklogAdjustEstimate = 'auto' | 'leave' | 'new' | 'manual';
+
+export interface AddWorklogInput {
+  timeSpent?: string;
+  timeSpentSeconds?: number;
+  started?: string;
+  comment?: string;
+  adjustEstimate?: WorklogAdjustEstimate;
+  newEstimate?: string;
+  reduceBy?: string;
+  visibility?: WorklogVisibility;
+}
+
 export interface IssueFieldValue {
   id: string;
   name: string;
@@ -196,6 +237,7 @@ export interface Issue {
   labels: string[];
   fields: Record<string, IssueFieldValue>;
   attachments?: Attachment[];
+  timeTracking?: TimeTracking;
 }
 
 export interface CreateMeta {
@@ -353,6 +395,8 @@ export interface JiraApiProfile {
   getIssue(key: string, fields: string[] | undefined, ctx: CoreContext): Promise<Issue>;
   getComments(key: string, ctx: CoreContext): Promise<Comment[]>;
   addComment(key: string, body: string, ctx: CoreContext): Promise<Comment>;
+  getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]>;
+  addWorklog(key: string, input: AddWorklogInput, ctx: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx: CoreContext): Promise<Transition[]>;
   transition(
     key: string,
@@ -400,6 +444,8 @@ export interface JiraCore {
   getIssue(key: string, fields?: string[], ctx?: CoreContext): Promise<Issue>;
   getComments(key: string, ctx?: CoreContext): Promise<Comment[]>;
   addComment(key: string, body: string, ctx?: CoreContext): Promise<Comment>;
+  getWorklogs(key: string, ctx?: CoreContext): Promise<Worklog[]>;
+  addWorklog(key: string, input: AddWorklogInput, ctx?: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx?: CoreContext): Promise<Transition[]>;
   transitionIssue(
     key: string,

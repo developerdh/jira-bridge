@@ -72,6 +72,74 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
       connection: CONNECTION_PROP,
     },
   },
+  jira_get_worklogs: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['key'],
+    properties: {
+      key: ISSUE_KEY_PROP,
+      connection: CONNECTION_PROP,
+    },
+  },
+  jira_add_worklog: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['key'],
+    properties: {
+      key: ISSUE_KEY_PROP,
+      timeSpent: {
+        type: 'string',
+        minLength: 1,
+        description: 'Human-readable Jira duration string, e.g. "2h 30m" or "1d". Provide either timeSpent or timeSpentSeconds.',
+      },
+      timeSpentSeconds: {
+        type: 'integer',
+        minimum: 1,
+        description: 'Time spent in positive integer seconds. Provide either timeSpent or timeSpentSeconds.',
+      },
+      started: {
+        type: 'string',
+        minLength: 1,
+        description: 'Optional ISO-8601 start timestamp (e.g. "2026-12-29T11:00:00+08:00"); defaults to current time on Jira.',
+      },
+      comment: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 32767,
+        description: 'Optional worklog description (1..32767 chars, non-whitespace). Stored on the worklog entry only (does NOT create an issue comment).',
+      },
+      adjustEstimate: {
+        type: 'string',
+        enum: ['auto', 'leave', 'new', 'manual'],
+        default: 'auto',
+        description: 'How to adjust remaining estimate: auto (default), leave, new (requires newEstimate), manual (requires reduceBy).',
+      },
+      newEstimate: {
+        type: 'string',
+        minLength: 1,
+        description: 'Required when adjustEstimate is "new", e.g. "1d 2h".',
+      },
+      reduceBy: {
+        type: 'string',
+        minLength: 1,
+        description: 'Required when adjustEstimate is "manual", e.g. "2h".',
+      },
+      visibility: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['type', 'value'],
+        properties: {
+          type: { type: 'string', enum: ['group', 'role'] },
+          value: { type: 'string', minLength: 1 },
+        },
+      },
+      connection: CONNECTION_PROP,
+    },
+    oneOf: [
+      { required: ['timeSpent'], not: { required: ['timeSpentSeconds'] } },
+      { required: ['timeSpentSeconds'], not: { required: ['timeSpent'] } },
+    ],
+  },
   jira_get_transitions: {
     type: 'object',
     additionalProperties: false,

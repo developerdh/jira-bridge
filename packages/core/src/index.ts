@@ -13,6 +13,7 @@ export type {
   ActivityRawHistory,
   ActivitySearchPage,
   ActivitySearchRequest,
+  AddWorklogInput,
   AssignIssueInput,
   Attachment,
   Comment,
@@ -49,6 +50,7 @@ export type {
   ProjectVersion,
   SearchIssuesInput,
   Status,
+  TimeTracking,
   ToolDefinition,
   ToolGroup,
   ToolRegistry,
@@ -58,6 +60,9 @@ export type {
   User,
   VersionIssueCounts,
   VersionStatusFilter,
+  Worklog,
+  WorklogAdjustEstimate,
+  WorklogVisibility,
 } from './dto/types.js';
 
 export { JiraBridgeError, sanitizeSecret, toJiraBridgeError, toToolResultError } from './errors/index.js';
@@ -83,14 +88,17 @@ export {
   normalizeVersionCounts,
   dedupeStatuses,
   isSupportedTransitionFieldType,
+  formatJiraStartedTimestamp,
   normalizeAttachment,
   normalizeComment,
   normalizeFieldMeta,
   normalizeFieldValue,
   normalizeIssue,
   normalizeStatus,
+  normalizeTimeTracking,
   normalizeTransition,
   normalizeUser,
+  normalizeWorklog,
 } from './profile/normalizers.js';
 export {
   ACTIVITY_EVENT_TYPES,
@@ -108,6 +116,7 @@ export {
 export {
   createDcV821Profile,
   MAX_COMMENTS_LIMIT,
+  MAX_WORKLOGS_LIMIT,
   MAX_SEARCH_TIMEOUT_MS,
   MAX_VERSION_SCAN_PAGES,
   VERSION_SCAN_PAGE_SIZE,
@@ -142,6 +151,8 @@ export function createJiraCore(options: CoreOptions = {}): JiraCore {
     getIssue: (key, fields, ctx) => services.getIssue(key, fields, ctx),
     getComments: (key, ctx) => services.getComments(key, ctx),
     addComment: (key, body, ctx) => services.addComment(key, body, ctx),
+    getWorklogs: (key, ctx) => services.getWorklogs(key, ctx),
+    addWorklog: (key, input, ctx) => services.addWorklog(key, input, ctx),
     getTransitions: (key, ctx) => services.getTransitions(key, ctx),
     transitionIssue: (key, transitionId, fields, ctx, comment) =>
       services.transitionIssue(key, transitionId, fields, ctx, undefined, comment),

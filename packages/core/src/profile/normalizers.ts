@@ -15,10 +15,14 @@ import type {
   Project,
   ProjectVersion,
   Status,
+  TimeTracking,
   Transition,
   User,
   VersionIssueCounts,
+  Worklog,
+  WorklogVisibility,
 } from '../dto/types.js';
+import { JiraBridgeError } from '../errors/index.js';
 
 export const LIST_BASE_FIELDS = [
   'summary',
@@ -226,6 +230,118 @@ export function normalizeComment(raw: unknown): Comment {
     created: String(obj.created ?? ''),
     updated: String(obj.updated ?? obj.created ?? ''),
   };
+}
+
+export function normalizeTimeTracking(raw: unknown): TimeTracking | undefined {
+  const obj = asRecord(raw);
+  if (!obj) return undefined;
+
+  const out: TimeTracking = {};
+  if (typeof obj.originalEstimate === 'string' && obj.originalEstimate.trim().length > 0) {
+    out.originalEstimate = obj.originalEstimate.trim();
+  }
+  if (typeof obj.remainingEstimate === 'string' && obj.remainingEstimate.trim().length > 0) {
+    out.remainingEstimate = obj.remainingEstimate.trim();
+  }
+  if (typeof obj.timeSpent === 'string' && obj.timeSpent.trim().length > 0) {
+    out.timeSpent = obj.timeSpent.trim();
+  }
+  if (typeof obj.originalEstimateSeconds === 'number' && Number.isFinite(obj.originalEstimateSeconds) && obj.originalEstimateSeconds >= 0) {
+    out.originalEstimateSeconds = obj.originalEstimateSeconds;
+  }
+  if (typeof obj.remainingEstimateSeconds === 'number' && Number.isFinite(obj.remainingEstimateSeconds) && obj.remainingEstimateSeconds >= 0) {
+    out.remainingEstimateSeconds = obj.remainingEstimateSeconds;
+  }
+  if (typeof obj.timeSpentSeconds === 'number' && Number.isFinite(obj.timeSpentSeconds) && obj.timeSpentSeconds >= 0) {
+    out.timeSpentSeconds = obj.timeSpentSeconds;
+  }
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function normalizeWorklog(raw: unknown): Worklog {
+  const obj = asRecord(raw) ?? {};
+  const author = obj.author ? normalizeUser(obj.author) : undefined;
+  const updateAuthor = obj.updateAuthor ? normalizeUser(obj.updateAuthor) : undefined;
+  const rawVis = asRecord(obj.visibility);
+  const visibility: WorklogVisibility | undefined =
+    rawVis && (rawVis.type === 'group' || rawVis.type === 'role') && typeof rawVis.value === 'string' && rawVis.value.trim().length > 0
+      ? { type: rawVis.type, value: rawVis.value.trim() }
+      : undefined;
+  const created = String(obj.created ?? '');
+  const updated = String(obj.updated ?? created);
+  const started = String(obj.started ?? created);
+  const timeSpentSeconds =
+    typeof obj.timeSpentSeconds === 'number' && Number.isFinite(obj.timeSpentSeconds)
+      ? obj.timeSpentSeconds
+      : Number(obj.timeSpentSeconds ?? 0);
+
+  return {
+    id: String(obj.id ?? ''),
+    ...(author !== undefined ? { author } : {}),
+    ...(updateAuthor !== undefined ? { updateAuthor } : {}),
+    comment: String(obj.comment ?? ''),
+    commentFormat: 'wiki',
+    created,
+    updated,
+    started,
+    timeSpent: String(obj.timeSpent ?? ''),
+    timeSpentSeconds: Number.isFinite(timeSpentSeconds) ? timeSpentSeconds : 0,
+    ...(visibility !== undefined ? { visibility } : {}),
+  };
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function pad3(n: number): string {
+  return String(n).padStart(3, '0');
+}
+
+/**
+ * Normalizes ISO-8601 timestamps into Jira REST API v2's strict
+ * `yyyy-MM-dd'T'HH:mm:ss.SSSZ` format (e.g. `2026-12-29T11:00:00.000+0800`).
+ */
+export function formatJiraStartedTimestamp(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new JiraBridgeError('validation', 'started must be a valid ISO-8601 timestamp');
+  }
+
+  const explicitMatch = trimmed.match(
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,3}))?(Z|[+-]\d{2}:?\d{2})?$/i,
+  );
+  if (!explicitMatch) {
+    throw new JiraBridgeError(
+      'validation',
+      'started must be a valid ISO-8601 timestamp (e.g. 2026-12-29T11:00:00+08:00)',
+    );
+  }
+
+  const [, datePart, timePart, msPart, tzPart] = explicitMatch;
+  const ms = (msPart ?? '000').padEnd(3, '0');
+
+  if (tzPart) {
+    const normalizedTz = tzPart.toUpperCase() === 'Z' ? '+0000' : tzPart.replace(':', '');
+    const isoForCheck = `${datePart}T${timePart}.${ms}${normalizedTz.slice(0, 3)}:${normalizedTz.slice(3)}`;
+    const parsed = Date.parse(isoForCheck);
+    if (!Number.isFinite(parsed)) {
+      throw new JiraBridgeError('validation', 'started contains an invalid calendar date or time');
+    }
+    return `${datePart}T${timePart}.${ms}${normalizedTz}`;
+  }
+
+  const localDate = new Date(`${datePart}T${timePart}.${ms}`);
+  if (!Number.isFinite(localDate.getTime())) {
+    throw new JiraBridgeError('validation', 'started contains an invalid calendar date or time');
+  }
+  const offsetMinutes = -localDate.getTimezoneOffset();
+  const sign = offsetMinutes >= 0 ? '+' : '-';
+  const absMin = Math.abs(offsetMinutes);
+  const tzHours = pad2(Math.floor(absMin / 60));
+  const tzMins = pad2(absMin % 60);
+  return `${localDate.getFullYear()}-${pad2(localDate.getMonth() + 1)}-${pad2(localDate.getDate())}T${pad2(localDate.getHours())}:${pad2(localDate.getMinutes())}:${pad2(localDate.getSeconds())}.${pad3(localDate.getMilliseconds())}${sign}${tzHours}${tzMins}`;
 }
 
 function parseDcSprintString(item: unknown): { id?: string; name: string; state?: string } | string {
@@ -554,6 +670,13 @@ export function normalizeIssue(raw: unknown, options: NormalizeIssueOptions): Is
   if (includeDescription) {
     issue.description = typeof rawFields.description === 'string' ? rawFields.description : '';
     issue.descriptionFormat = 'wiki';
+  }
+
+  if (options.mode === 'detail') {
+    const timeTracking = normalizeTimeTracking(rawFields.timetracking);
+    if (timeTracking !== undefined) {
+      issue.timeTracking = timeTracking;
+    }
   }
 
   if (includeAttachments) {

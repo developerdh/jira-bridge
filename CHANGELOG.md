@@ -5,12 +5,16 @@
 
 ## [Unreleased]
 
-## [0.1.2] - 2026-12-28
+## [0.1.2] - 2026-12-30
 
 ### 新增
 
 - `@jira-bridge/core` 与 `@jira-bridge/mcp-server` 同步升级至 `0.1.2`。
 - 新增导出 `mockEnvironmentText`，并在 `redactToolValue` 中对 `environment` 字段（含顶层与自描述 `fields.environment`）应用结构化 Mock 脱敏：高置信度密钥全屏蔽为 `[REDACTED:...]`，地址、账密、版本号等按白名单与长度规则打码为固定 `***` 或 `首***尾`，正则线性无回溯；同步更新 `core-contract.md` 与 3 类已知固有边界。
+- 新增时间跟踪与工作日志能力：
+  - `Issue` 详情归一化新增可选 `timeTracking` 字段（`originalEstimate`、`remainingEstimate`、`timeSpent` 及对应秒数）。
+  - 新增 `getWorklogs(issueKey, ctx?)`（分页上限 200 条）与 `addWorklog(issueKey, input, ctx?)`（单次直写 `POST /issue/{key}/worklog`，支持 `timeSpent`/`timeSpentSeconds` 二选一、`started` ISO-8601 自动转为 Jira DC v2 格式、`adjustEstimate` 策略与 `visibility`）。
+  - `ToolRegistry` 工具全集由 17 个扩展至 19 个，新增 `jira_get_worklogs`（`read`）与 `jira_add_worklog`（`write`，描述明确无需前置查询且工作说明不会成为评论）。
 
 ## [0.1.1] - 2026-12-27
 

@@ -26,7 +26,7 @@ describe('tool registry, 17 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)',
     const core = createJiraCore();
     const all = core.tools.list();
     expect(all.map((t) => t.name)).toEqual(EXPECTED_17_TOOLS);
-    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(17);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(19);
 
     for (const def of all) {
       expect(def.requiredCapabilities).toEqual(['credentials']);
@@ -41,7 +41,7 @@ describe('tool registry, 17 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)',
   it('switches between all and allowlist policies without mutating definitions', () => {
     const core = createJiraCore();
     const all = core.tools.select({ mode: 'all' });
-    expect(all).toHaveLength(17);
+    expect(all).toHaveLength(19);
 
     const subset = core.tools.select({
       mode: 'allowlist',
