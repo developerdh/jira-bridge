@@ -3,15 +3,32 @@ name: Release
 on:
   push:
     tags:
+      - 'core-v*'
+      - 'mcp-v*'
       - 'v*'
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'Package(s) to release'
+        type: choice
+        required: true
+        default: core
+        options:
+          - core
+          - mcp-server
+          - both
+      dry_run:
+        description: 'Verify and pack only (skip npm publish)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   release:
-    name: Verify & Create GitHub Release
+    name: Verify, Publish npm & Create GitHub Release
     runs-on: ubuntu-latest
 
     steps:
@@ -26,28 +43,78 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          registry-url: 'https://registry.npmjs.org'
 
-      - name: Verify tag matches package versions
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Resolve release target & verify versions
+        id: target
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
           CORE_VERSION="$(node -p "require('./packages/core/package.json').version")"
           MCP_VERSION="$(node -p "require('./packages/mcp-server/package.json').version")"
-          echo "Tag: $TAG_VERSION | core: $CORE_VERSION | mcp-server: $MCP_VERSION"
-          if [ "$TAG_VERSION" != "$CORE_VERSION" ] || [ "$TAG_VERSION" != "$MCP_VERSION" ]; then
-            echo "Error: Tag version ($TAG_VERSION) does not match package versions."
+          REF_NAME="${GITHUB_REF_NAME}"
+
+          PUBLISH_CORE="false"
+          PUBLISH_MCP="false"
+          RELEASE_VERSION=""
+
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TARGET="${{ inputs.target }}"
+            if [[ "$TARGET" == "core" ]]; then
+              PUBLISH_CORE="true"
+              RELEASE_VERSION="$CORE_VERSION"
+            elif [[ "$TARGET" == "mcp-server" ]]; then
+              PUBLISH_MCP="true"
+              RELEASE_VERSION="$MCP_VERSION"
+            else
+              PUBLISH_CORE="true"
+              PUBLISH_MCP="true"
+              RELEASE_VERSION="$CORE_VERSION"
+            fi
+          elif [[ "$REF_NAME" == core-v* ]]; then
+            PUBLISH_CORE="true"
+            TAG_VERSION="${REF_NAME#core-v}"
+            RELEASE_VERSION="$TAG_VERSION"
+            if [[ "$TAG_VERSION" != "$CORE_VERSION" ]]; then
+              echo "Error: Tag ($REF_NAME) does not match @jira-bridge/core version ($CORE_VERSION)."
+              exit 1
+            fi
+          elif [[ "$REF_NAME" == mcp-v* ]]; then
+            PUBLISH_MCP="true"
+            TAG_VERSION="${REF_NAME#mcp-v}"
+            RELEASE_VERSION="$TAG_VERSION"
+            if [[ "$TAG_VERSION" != "$MCP_VERSION" ]]; then
+              echo "Error: Tag ($REF_NAME) does not match @jira-bridge/mcp-server version ($MCP_VERSION)."
+              exit 1
+            fi
+          elif [[ "$REF_NAME" == v* ]]; then
+            PUBLISH_CORE="true"
+            PUBLISH_MCP="true"
+            TAG_VERSION="${REF_NAME#v}"
+            RELEASE_VERSION="$TAG_VERSION"
+            if [[ "$TAG_VERSION" != "$CORE_VERSION" || "$TAG_VERSION" != "$MCP_VERSION" ]]; then
+              echo "Error: Tag ($REF_NAME) does not match core ($CORE_VERSION) and mcp-server ($MCP_VERSION)."
+              exit 1
+            fi
+          else
+            echo "Error: Unsupported ref $REF_NAME"
             exit 1
           fi
 
+          echo "publish_core=$PUBLISH_CORE" >> "$GITHUB_OUTPUT"
+          echo "publish_mcp=$PUBLISH_MCP" >> "$GITHUB_OUTPUT"
+          echo "core_version=$CORE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "mcp_version=$MCP_VERSION" >> "$GITHUB_OUTPUT"
+          echo "release_version=$RELEASE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "Resolved target: core=$PUBLISH_CORE ($CORE_VERSION), mcp-server=$PUBLISH_MCP ($MCP_VERSION)"
+
       - name: Extract release notes from CHANGELOG.md
         id: changelog
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         env:
-          TAG_VERSION: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ steps.target.outputs.release_version }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
-          const ver = (process.env.TAG_VERSION || '').replace(/^v/, '');
+          const ver = process.env.RELEASE_VERSION || '';
           const md = fs.existsSync('CHANGELOG.md') ? fs.readFileSync('CHANGELOG.md', 'utf8') : '';
           const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           const headingRe = new RegExp(`^##\\s+\\[${escaped}\\][^\\n]*$`, 'm');
@@ -71,18 +138,59 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Run full verification
-        run: pnpm verify:all
+      - name: Run verification
+        run: |
+          if [[ "${{ steps.target.outputs.publish_mcp }}" == "true" ]]; then
+            pnpm verify:all
+          else
+            pnpm verify:core
+          fi
 
       - name: Pack release tarballs
         run: |
           mkdir -p release-artifacts
-          pnpm --filter @jira-bridge/core pack --pack-destination ../../release-artifacts
-          pnpm --filter @jira-bridge/mcp-server pack --pack-destination ../../release-artifacts
+          if [[ "${{ steps.target.outputs.publish_core }}" == "true" ]]; then
+            pnpm --filter @jira-bridge/core pack --pack-destination ../../release-artifacts
+          fi
+          if [[ "${{ steps.target.outputs.publish_mcp }}" == "true" ]]; then
+            pnpm --filter @jira-bridge/mcp-server pack --pack-destination ../../release-artifacts
+          fi
           ls -lh release-artifacts
 
+      - name: Publish @jira-bridge/core to npm
+        if: steps.target.outputs.publish_core == 'true' && inputs.dry_run != true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PKG_VERSION: ${{ steps.target.outputs.core_version }}
+        run: |
+          if npm view "@jira-bridge/core@${PKG_VERSION}" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
+            echo "@jira-bridge/core@${PKG_VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          if [[ -z "${NODE_AUTH_TOKEN}" ]]; then
+            echo "Error: NPM_TOKEN secret is not configured."
+            exit 1
+          fi
+          pnpm --filter @jira-bridge/core publish --access public --no-git-checks
+
+      - name: Publish @jira-bridge/mcp-server to npm
+        if: steps.target.outputs.publish_mcp == 'true' && inputs.dry_run != true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PKG_VERSION: ${{ steps.target.outputs.mcp_version }}
+        run: |
+          if npm view "@jira-bridge/mcp-server@${PKG_VERSION}" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
+            echo "@jira-bridge/mcp-server@${PKG_VERSION} is already published on npm; skipping."
+            exit 0
+          fi
+          if [[ -z "${NODE_AUTH_TOKEN}" ]]; then
+            echo "Error: NPM_TOKEN secret is not configured."
+            exit 1
+          fi
+          pnpm --filter @jira-bridge/mcp-server publish --access public --no-git-checks
+
       - name: Create GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
