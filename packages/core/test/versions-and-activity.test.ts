@@ -437,7 +437,7 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('exposes 17 canonical tool schemas and degrades new tools when capability is missing', async () => {
+  it('exposes 19 canonical tool schemas and degrades new tools when capability is missing', async () => {
     const core = createJiraCore();
     const all = core.tools.list();
     expect(all.map((t) => t.name)).toEqual([
@@ -445,6 +445,8 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
       'jira_get_issue',
       'jira_get_comments',
       'jira_add_comment',
+      'jira_get_worklogs',
+      'jira_add_worklog',
       'jira_get_transitions',
       'jira_transition_issue',
       'jira_assign_issue',

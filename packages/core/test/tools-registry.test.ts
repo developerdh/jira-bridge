@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TOOL_INPUT_SCHEMAS, createJiraCore, type FetchLike } from '../src/index.js';
 
-const EXPECTED_17_TOOLS = [
+const EXPECTED_19_TOOLS = [
   'jira_search_issues',
   'jira_get_issue',
   'jira_get_comments',
   'jira_add_comment',
+  'jira_get_worklogs',
+  'jira_add_worklog',
   'jira_get_transitions',
   'jira_transition_issue',
   'jira_assign_issue',
@@ -21,11 +23,11 @@ const EXPECTED_17_TOOLS = [
   'jira_get_activity',
 ];
 
-describe('tool registry, 17 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)', () => {
-  it('registers exactly 17 tools with canonical schemas and optional connection', () => {
+describe('tool registry, 19 schemas, policy & error boundary (Tasks 6.1 ~ 6.3)', () => {
+  it('registers exactly 19 tools with canonical schemas and optional connection', () => {
     const core = createJiraCore();
     const all = core.tools.list();
-    expect(all.map((t) => t.name)).toEqual(EXPECTED_17_TOOLS);
+    expect(all.map((t) => t.name)).toEqual(EXPECTED_19_TOOLS);
     expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(19);
 
     for (const def of all) {
