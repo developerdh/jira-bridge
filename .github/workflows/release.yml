@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -36,12 +37,11 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Resolve release target & verify version
         id: target
@@ -144,22 +144,18 @@ jobs:
           pnpm --filter "${TARGET_PKG}" pack --pack-destination ../../release-artifacts
           ls -lh release-artifacts
 
-      - name: Publish to npm
+      - name: Publish to npm (OIDC Trusted Publishing)
         if: inputs.dry_run != true
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           TARGET_PKG: ${{ steps.target.outputs.target_pkg }}
           PKG_VERSION: ${{ steps.target.outputs.release_version }}
         run: |
+          echo "Node: $(node -v) | npm: $(npm -v)"
           if npm view "${TARGET_PKG}@${PKG_VERSION}" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
             echo "${TARGET_PKG}@${PKG_VERSION} is already published on npm; skipping."
             exit 0
           fi
-          if [[ -z "${NODE_AUTH_TOKEN}" ]]; then
-            echo "Error: NPM_TOKEN secret is not configured."
-            exit 1
-          fi
-          pnpm --filter "${TARGET_PKG}" publish --access public --no-git-checks
+          pnpm --filter "${TARGET_PKG}" publish --access public --no-git-checks --registry https://registry.npmjs.org/
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
