@@ -8,12 +8,12 @@
 
 **Goals:**
 - 在 `dc-v8.21` profile 与 `httpClient` 中原生支持 `multipart/form-data` 上传与 `X-Atlassian-Token: no-check`。
-- 在 `services/attachments.ts` 集中实现纯函数校验（文件名、MIME、Base64、Wiki 引用追加）与本地文件预读校验，供 `jira_add_attachment`、`jira_add_comment`、`jira_transition_issue` 共用。
+- 在 `services/attachments.ts` 集中实现纯函数校验（文件名、MIME、Base64、附件 ID、Wiki 引用追加）与本地文件预读校验，供 `jira_issue_attachment`（`add` / `list` / `delete`，默认 `add`）、`jira_add_comment`、`jira_transition_issue` 共用。
 - 在组合写操作中坚持「先全量本地/元数据校验 → 再上传附件 → 最后写评论/流转」顺序，并在后置步骤失败时通过 `detail.partialSuccess` + `detail.uploadedAttachments` 防止重复上传。
 - 在 `@jira-bridge/mcp-server` 非回环模式强制关闭 `filePath` 本地读取。
 
 **Non-Goals:**
-- 不提供附件删除接口或面板 UI 写入口（面板侧继续严格只读，C-14）。
+- 不在面板 UI 引入写操作入口（面板侧继续严格只读，C-14）。
 - 不对二进制附件内容做敏感信息扫描（契约明确说明脱敏仅覆盖文本输出）。
 
 ## Decisions

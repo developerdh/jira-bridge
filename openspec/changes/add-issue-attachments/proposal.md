@@ -6,7 +6,7 @@
 
 ## What Changes
 
-- `@jira-bridge/core` SHALL 新增独立写工具 `jira_add_attachment`（经 `POST /rest/api/2/issue/{key}/attachments`、`multipart/form-data` 与 `X-Atlassian-Token: no-check`），支持单次上传 1~10 个附件（单文件上限 20 MiB），输入支持互斥的本地 `filePath` 或 `contentBase64` + `filename`。
+- `@jira-bridge/core` SHALL 新增统一附件管理工具 `jira_issue_attachment`，通过 `action: 'add' | 'list' | 'delete'`（默认 `'add'`）提供上传（`POST /rest/api/2/issue/{key}/attachments`，`multipart/form-data` + `X-Atlassian-Token: no-check`，单次 1~10 个文件、单文件 ≤ 20 MiB，互斥 `filePath` 或 `contentBase64` + `filename`）、查询（`GET /rest/api/2/issue/{key}?fields=attachment`）与删除（`DELETE /rest/api/2/attachment/{id}`）能力。
 - `jira_add_comment` 与 `jira_transition_issue` SHALL 支持可选 `attachments` 与 `appendAttachmentRefs`（默认 `true`）参数，允许 AI 在单次工具调用内完成附件上传与评论/流转写入；上传前 MUST 完成本地文件全量预校验（流转还 MUST 先完成本地流转字段校验），若附件已上传但后续写评论/流转失败，错误 `detail` MUST 返回 `partialSuccess: true` 与 `uploadedAttachments` 清单。
 - `@jira-bridge/mcp-server` 在非回环服务器模式下 MUST 自动禁用 `filePath` 本地磁盘读取（返回 `validation`），仅允许 `contentBase64` + `filename`，防止远程调用方越权读取服务端文件。
 - 保持零外部运行期依赖与单向边界（C-01、C-02、C-15），核心工具全集由 19 个扩展至 20 个并同步更新 `docs/core-contract.md`。

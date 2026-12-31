@@ -12,6 +12,7 @@ import type {
   CoreOptions,
   CreateIssueInput,
   CreateMeta,
+  DeleteAttachmentResult,
   Field,
   GetActivityOptions,
   Issue,
@@ -54,6 +55,7 @@ import {
 } from './activity.js';
 import {
   appendAttachmentReferences,
+  assertValidAttachmentId,
   prepareAttachments,
 } from './attachments.js';
 import { validateTransitionLocally } from './transitionValidator.js';
@@ -84,6 +86,12 @@ export interface JiraServiceLayer {
     ctx?: CoreContext,
     connection?: string,
   ): Promise<Attachment[]>;
+  listAttachments(key: string, ctx?: CoreContext, connection?: string): Promise<Attachment[]>;
+  deleteAttachment(
+    attachmentId: string,
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<DeleteAttachmentResult>;
   getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]>;
   addWorklog(
     key: string,
@@ -336,6 +344,27 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       const prepared = await prepareAttachments(attachments, options.attachments);
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
       return profile.addAttachments(key, prepared, effectiveCtx);
+    },
+
+    async listAttachments(
+      key: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Attachment[]> {
+      assertValidIssueKey(key);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.listAttachments(key, effectiveCtx);
+    },
+
+    async deleteAttachment(
+      attachmentId: string,
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<DeleteAttachmentResult> {
+      const validId = assertValidAttachmentId(attachmentId);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      await profile.deleteAttachment(validId, effectiveCtx);
+      return { deleted: true, attachmentId: validId };
     },
 
     async getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]> {

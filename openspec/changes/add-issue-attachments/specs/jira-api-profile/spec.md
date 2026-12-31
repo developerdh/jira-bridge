@@ -10,3 +10,7 @@
 #### Scenario: Jira 返回 413 附件过大
 - **WHEN** Jira 服务器因单文件超过服务端限制返回 HTTP `413`
 - **THEN** HTTP 客户端将其归一化为 `code: 'validation'` 且 `detail.status === 413` 的 `JiraBridgeError`
+
+#### Scenario: 查询与删除附件端点
+- **WHEN** profile 调用 `listAttachments(key)` 或 `deleteAttachment(attachmentId)`
+- **THEN** 分别调用 `GET /rest/api/2/issue/{key}?fields=attachment` 返回归一化 `Attachment[]`，以及 `DELETE /rest/api/2/attachment/{id}`（期望 `204 No Content`）

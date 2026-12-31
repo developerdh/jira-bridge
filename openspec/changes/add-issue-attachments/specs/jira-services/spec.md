@@ -15,6 +15,10 @@
 - **WHEN** 构造 core 时配置了 `attachments.allowedFileRoots` 且传入的 `filePath`（经 `realpath` 解析后）位于白名单目录之外
 - **THEN** 系统返回 `validation` 错误且不读取文件、不向 Jira 发送请求
 
+#### Scenario: 查询与删除 Issue 附件
+- **WHEN** 调用 `listAttachments(key)` 或 `deleteAttachment(attachmentId)`
+- **THEN** `listAttachments` 返回该 Issue 归一化后的 `Attachment[]`；`deleteAttachment` 校验 `attachmentId` 格式后删除附件并返回 `{ deleted: true, attachmentId }`，非法 ID 在发请求前返回 `validation`
+
 ### Requirement: 评论与流转组合附件上传
 `addComment` 与 `transitionIssue` SHALL 支持可选 `attachments` 与 `appendAttachmentRefs`（默认 `true`）；传入 `attachments` 时 MUST 先完成本地全量预校验（`transitionIssue` 还 MUST 先完成本地流转元数据与字段校验），再上传附件并在评论正文尚未包含对应引用时自动追加 Jira Wiki 附件引用（图片为 `!filename!`，非图片为 `[^filename]`）；若附件已上传但后续写评论或流转失败，抛出错误的 `detail` MUST 包含 `partialSuccess: true` 与 `uploadedAttachments`。
 

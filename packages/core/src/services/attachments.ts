@@ -11,6 +11,22 @@ import { JiraBridgeError } from '../errors/index.js';
 export const MAX_ATTACHMENTS_PER_CALL = 10;
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024; // 20 MiB
 export const MAX_ATTACHMENT_FILENAME_LENGTH = 255;
+export const ATTACHMENT_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Validates a Jira attachment ID, rejecting empty strings and path-traversal characters. */
+export function assertValidAttachmentId(id: string): string {
+  if (typeof id !== 'string') {
+    throw new JiraBridgeError('validation', 'attachmentId must be a non-empty string');
+  }
+  const trimmed = id.trim();
+  if (!ATTACHMENT_ID_REGEX.test(trimmed)) {
+    throw new JiraBridgeError(
+      'validation',
+      'attachmentId must match ^[A-Za-z0-9_-]{1,64}$',
+    );
+  }
+  return trimmed;
+}
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const MIME_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}$/;

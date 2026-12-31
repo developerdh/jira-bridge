@@ -279,6 +279,23 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
       return Array.isArray(data) ? data.map((raw) => normalizeAttachment(raw, baseUrl)) : [];
     },
 
+    async listAttachments(key: string, ctx: CoreContext): Promise<Attachment[]> {
+      const data = await request<{ fields?: { attachment?: unknown[] } }>(
+        'GET',
+        `/issue/${encodeURIComponent(key)}?fields=attachment`,
+        { ctx },
+      );
+      const rawList = Array.isArray(data?.fields?.attachment) ? data.fields.attachment : [];
+      return rawList.map((raw) => normalizeAttachment(raw, baseUrl));
+    },
+
+    async deleteAttachment(attachmentId: string, ctx: CoreContext): Promise<void> {
+      await request<void>('DELETE', `/attachment/${encodeURIComponent(attachmentId)}`, {
+        expectNoContent: true,
+        ctx,
+      });
+    },
+
     async getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]> {
       const worklogs: Worklog[] = [];
       let startAt = 0;

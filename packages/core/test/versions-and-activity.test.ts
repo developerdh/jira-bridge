@@ -445,7 +445,7 @@ describe('versions & activity profile, services and tools (Tasks 2.1 ~ 4.2)', ()
       'jira_get_issue',
       'jira_get_comments',
       'jira_add_comment',
-      'jira_add_attachment',
+      'jira_issue_attachment',
       'jira_get_worklogs',
       'jira_add_worklog',
       'jira_get_transitions',

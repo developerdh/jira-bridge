@@ -9,7 +9,7 @@
 ## 2. 服务编排、20 工具注册表与 MCP 非回环防护
 
 - [x] 2.1 在 `packages/core/src/services/jiraServices.ts` 实现 `addAttachments` 并扩展 `addComment` / `transitionIssue` 支持可选 `attachments` 与 `appendAttachmentRefs`（先预校验/流转校验、再上传、失败带 `partialSuccess` + `uploadedAttachments`）；在 `packages/core/test/attachments.test.ts` 验证单次调用、校验拦截零上传与部分成功明细。
-- [x] 2.2 更新 `packages/core/src/tools/schemaValidator.ts`（支持 `minItems`/`maxItems`）、`schemas.ts`、`registry.ts` 与 `index.ts`，注册第 20 个工具 `jira_add_attachment` 并同步导出；更新 `packages/core/test/tools-registry.test.ts` 与 `ports-and-context.test.ts` 的 20 工具断言。
+- [x] 2.2 更新 `packages/core/src/tools/schemaValidator.ts`（支持 `minItems`/`maxItems`）、`schemas.ts`、`registry.ts` 与 `index.ts`，注册第 20 个工具 `jira_issue_attachment`（支持 `action: 'add' | 'list' | 'delete'`，默认 `'add'`）并同步导出；更新 `packages/core/test/tools-registry.test.ts`、`versions-and-activity.test.ts` 与 `ports-and-context.test.ts` 的 20 工具断言。
 - [x] 2.3 在 `packages/mcp-server/src/streamableHttpTransport.ts` 为非回环模式注入 `attachments: { disallowLocalFilePaths: !config.isLoopback }`，并在 `packages/mcp-server/test/tool-exposure.test.ts` 同步 20 工具断言及验证非回环模式拒绝 `filePath`、放行 `contentBase64`。
 
 ## 3. 契约文档同步与全仓校验

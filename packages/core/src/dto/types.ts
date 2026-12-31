@@ -175,6 +175,13 @@ export interface Attachment {
   content: string;
 }
 
+export type AttachmentAction = 'add' | 'list' | 'delete';
+
+export interface DeleteAttachmentResult {
+  deleted: true;
+  attachmentId: string;
+}
+
 export interface AttachmentInput {
   /** Local filesystem path to upload (mutually exclusive with contentBase64). */
   filePath?: string;
@@ -447,6 +454,8 @@ export interface JiraApiProfile {
     files: readonly PreparedAttachment[],
     ctx: CoreContext,
   ): Promise<Attachment[]>;
+  listAttachments(key: string, ctx: CoreContext): Promise<Attachment[]>;
+  deleteAttachment(attachmentId: string, ctx: CoreContext): Promise<void>;
   getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]>;
   addWorklog(key: string, input: AddWorklogInput, ctx: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx: CoreContext): Promise<Transition[]>;
@@ -506,6 +515,8 @@ export interface JiraCore {
     attachments: readonly AttachmentInput[],
     ctx?: CoreContext,
   ): Promise<Attachment[]>;
+  listAttachments(key: string, ctx?: CoreContext): Promise<Attachment[]>;
+  deleteAttachment(attachmentId: string, ctx?: CoreContext): Promise<DeleteAttachmentResult>;
   getWorklogs(key: string, ctx?: CoreContext): Promise<Worklog[]>;
   addWorklog(key: string, input: AddWorklogInput, ctx?: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx?: CoreContext): Promise<Transition[]>;

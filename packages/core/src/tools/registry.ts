@@ -1,5 +1,6 @@
 import type {
   AddWorklogInput,
+  AttachmentAction,
   AttachmentInput,
   GetActivityOptions,
   ListVersionsOptions,
@@ -12,7 +13,7 @@ import type {
   ToolResult,
   ToolSelectionPolicy,
 } from '../dto/types.js';
-import { toToolResultError } from '../errors/index.js';
+import { JiraBridgeError, toToolResultError } from '../errors/index.js';
 import { redactToolValue } from '../security/redactor.js';
 import type { JiraServiceLayer } from '../services/jiraServices.js';
 import { TOOL_INPUT_SCHEMAS } from './schemas.js';
@@ -114,17 +115,38 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
         ),
     ),
     defineTool(
-      'jira_add_attachment',
+      'jira_issue_attachment',
       'write',
-      'Upload 1..10 attachment files (max 20 MiB each) to a Jira issue via multipart/form-data. Each item accepts either a local filePath (local/dsh mode) or contentBase64 + filename.',
-      ['attachment.write'],
-      (args, ctx) =>
-        services.addAttachments(
+      'Manage Jira issue attachments via action: "add" (default, upload 1..10 files via filePath or contentBase64 + filename), "list" (list issue attachments metadata by key), or "delete" (delete an attachment by attachmentId).',
+      ['attachment.write', 'issue.read'],
+      (args, ctx) => {
+        const action = (args.action as AttachmentAction | undefined) ?? 'add';
+        const connection = args.connection as string | undefined;
+        if (action === 'list') {
+          if (args.attachmentId !== undefined) {
+            throw new JiraBridgeError(
+              'validation',
+              'attachmentId is not allowed when action is "list"',
+            );
+          }
+          return services.listAttachments(args.key as string, ctx, connection);
+        }
+        if (action === 'delete') {
+          return services.deleteAttachment(args.attachmentId as string, ctx, connection);
+        }
+        if (args.attachmentId !== undefined) {
+          throw new JiraBridgeError(
+            'validation',
+            'attachmentId is not allowed when action is "add"',
+          );
+        }
+        return services.addAttachments(
           args.key as string,
           args.attachments as readonly AttachmentInput[],
           ctx,
-          args.connection as string | undefined,
-        ),
+          connection,
+        );
+      },
     ),
     defineTool(
       'jira_get_worklogs',

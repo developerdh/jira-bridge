@@ -124,15 +124,47 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
       connection: CONNECTION_PROP,
     },
   },
-  jira_add_attachment: {
+  jira_issue_attachment: {
     type: 'object',
     additionalProperties: false,
-    required: ['key', 'attachments'],
     properties: {
+      action: {
+        type: 'string',
+        enum: ['add', 'list', 'delete'],
+        default: 'add',
+        description:
+          'Attachment operation: "add" (default, upload 1..10 files to an issue), "list" (list issue attachments metadata), or "delete" (delete an attachment by attachmentId).',
+      },
       key: ISSUE_KEY_PROP,
       attachments: ATTACHMENTS_ARRAY_PROP,
+      attachmentId: {
+        type: 'string',
+        pattern: '^[A-Za-z0-9_-]{1,64}$',
+        description: 'Jira attachment ID (required when action is "delete").',
+      },
       connection: CONNECTION_PROP,
     },
+    oneOf: [
+      {
+        required: ['action', 'key', 'attachments'],
+        properties: { action: { const: 'add' } },
+        not: { required: ['attachmentId'] },
+      },
+      {
+        required: ['key', 'attachments'],
+        not: { required: ['action'] },
+      },
+      {
+        required: ['action', 'key'],
+        properties: { action: { const: 'list' } },
+        not: { required: ['attachments'] },
+      },
+      {
+        required: ['action', 'attachmentId'],
+        properties: { action: { const: 'delete' } },
+        not: { required: ['attachments'] },
+      },
+    ],
   },
   jira_get_worklogs: {
     type: 'object',

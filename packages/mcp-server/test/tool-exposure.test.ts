@@ -314,7 +314,8 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
       }).then((r) => r.json());
 
     // Non-loopback server mode MUST reject local filePath
-    const blocked = await callTool(30, 'jira_add_attachment', {
+    const blocked = await callTool(30, 'jira_issue_attachment', {
+      action: 'add',
       key: 'PROJ-1',
       attachments: [{ filePath: '/etc/passwd' }],
     });
@@ -323,7 +324,8 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Base64 upload succeeds
-    const ok = await callTool(31, 'jira_add_attachment', {
+    const ok = await callTool(31, 'jira_issue_attachment', {
+      action: 'add',
       key: 'PROJ-1',
       attachments: [
         { contentBase64: Buffer.from('test').toString('base64'), filename: 'remote.txt' },

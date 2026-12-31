@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   appendAttachmentReferences,
+  assertValidAttachmentId,
   createJiraCore,
   decodeAttachmentBase64,
   inferAttachmentMimeType,
@@ -55,6 +56,10 @@ describe('attachment pure helpers & file preparation', () => {
 
     expect(validateMimeType('Image/PNG')).toBe('image/png');
     expect(() => validateMimeType('text/plain; charset=utf-8')).toThrow(/Invalid attachment mimeType/);
+
+    expect(assertValidAttachmentId('10001')).toBe('10001');
+    expect(() => assertValidAttachmentId('')).toThrow(/attachmentId/);
+    expect(() => assertValidAttachmentId('../10001')).toThrow(/attachmentId/);
 
     const bytes = decodeAttachmentBase64(Buffer.from('hello jira').toString('base64'), 1024);
     expect(Buffer.from(bytes).toString('utf8')).toBe('hello jira');
@@ -140,8 +145,8 @@ describe('attachment pure helpers & file preparation', () => {
   });
 });
 
-describe('jira_add_attachment & combined attachments on comment / transition', () => {
-  it('uploads multipart attachments with X-Atlassian-Token: no-check and maps HTTP 413 to validation', async () => {
+describe('jira_issue_attachment (add/list/delete) & combined attachments on comment / transition', () => {
+  it('uploads multipart attachments via action="add" (and default omitted action) and maps HTTP 413 to validation', async () => {
     const fetchMock = vi.fn<FetchLike>(async (url, init) => {
       expect(String(url)).toBe('https://jira.example.com/rest/api/2/issue/PROJ-1/attachments');
       expect(init?.method).toBe('POST');
@@ -165,7 +170,8 @@ describe('jira_add_attachment & combined attachments on comment / transition', (
     });
 
     const core = createJiraCore({ fetch: fetchMock });
-    const res = await core.tools.get('jira_add_attachment')!.execute(
+    // Default omitted action -> 'add'
+    const res = await core.tools.get('jira_issue_attachment')!.execute(
       {
         key: 'PROJ-1',
         attachments: [
@@ -188,12 +194,26 @@ describe('jira_add_attachment & combined attachments on comment / transition', (
       ],
     });
 
+    // Explicit action: 'add'
+    const explicitAdd = await core.tools.get('jira_issue_attachment')!.execute(
+      {
+        action: 'add',
+        key: 'PROJ-1',
+        attachments: [
+          { contentBase64: Buffer.from('hello').toString('base64'), filename: 'note.txt' },
+        ],
+      },
+      CTX,
+    );
+    expect(explicitAdd.ok).toBe(true);
+
     // HTTP 413 -> validation
     const core413 = createJiraCore({
       fetch: vi.fn<FetchLike>(async () => new Response('too large', { status: 413 })),
     });
-    const res413 = await core413.tools.get('jira_add_attachment')!.execute(
+    const res413 = await core413.tools.get('jira_issue_attachment')!.execute(
       {
+        action: 'add',
         key: 'PROJ-1',
         attachments: [
           { contentBase64: Buffer.from('hello').toString('base64'), filename: 'big.zip' },
@@ -205,6 +225,77 @@ describe('jira_add_attachment & combined attachments on comment / transition', (
       ok: false,
       error: expect.objectContaining({ code: 'validation', detail: { status: 413 } }),
     });
+  });
+
+  it('lists and deletes issue attachments via jira_issue_attachment action="list" / "delete" and rejects conflicting params', async () => {
+    const fetchMock = vi.fn<FetchLike>(async (url, init) => {
+      const u = String(url);
+      if (u === 'https://jira.example.com/rest/api/2/issue/PROJ-1?fields=attachment' && init?.method === 'GET') {
+        return jsonResponse({
+          key: 'PROJ-1',
+          fields: {
+            attachment: [
+              {
+                id: '10001',
+                filename: 'spec.pdf',
+                size: 1024,
+                mimeType: 'application/pdf',
+                created: '2026-12-31T10:00:00.000+0800',
+                content: '/secure/attachment/10001/spec.pdf',
+              },
+            ],
+          },
+        });
+      }
+      if (u === 'https://jira.example.com/rest/api/2/attachment/10001' && init?.method === 'DELETE') {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected request: ${init?.method} ${u}`);
+    });
+
+    const core = createJiraCore({ fetch: fetchMock });
+    const tool = core.tools.get('jira_issue_attachment')!;
+
+    const listRes = await tool.execute({ action: 'list', key: 'PROJ-1' }, CTX);
+    expect(listRes).toEqual({
+      ok: true,
+      value: [
+        {
+          id: '10001',
+          filename: 'spec.pdf',
+          size: 1024,
+          mimeType: 'application/pdf',
+          created: '2026-12-31T10:00:00.000+0800',
+          content: 'https://jira.example.com/secure/attachment/10001/spec.pdf',
+        },
+      ],
+    });
+
+    const delRes = await tool.execute({ action: 'delete', attachmentId: '10001' }, CTX);
+    expect(delRes).toEqual({
+      ok: true,
+      value: { deleted: true, attachmentId: '10001' },
+    });
+
+    // Conflicting / missing params rejected with validation and 0 extra HTTP calls
+    expect(
+      await tool.execute({ action: 'list', key: 'PROJ-1', attachmentId: '10001' }, CTX),
+    ).toEqual({ ok: false, error: expect.objectContaining({ code: 'validation' }) });
+    expect(
+      await tool.execute(
+        {
+          key: 'PROJ-1',
+          attachmentId: '10001',
+          attachments: [{ contentBase64: Buffer.from('a').toString('base64'), filename: 'a.txt' }],
+        },
+        CTX,
+      ),
+    ).toEqual({ ok: false, error: expect.objectContaining({ code: 'validation' }) });
+    expect(await tool.execute({ action: 'delete', key: 'PROJ-1' }, CTX)).toEqual({
+      ok: false,
+      error: expect.objectContaining({ code: 'validation' }),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('supports single-call jira_add_comment with attachments, auto wiki refs, and partial-success error details', async () => {
