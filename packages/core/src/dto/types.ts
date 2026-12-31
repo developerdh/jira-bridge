@@ -72,10 +72,22 @@ export interface CorePorts {
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+export interface AttachmentSecurityOptions {
+  /** Maximum bytes per uploaded file (default 20 MiB). */
+  maxFileBytes?: number;
+  /** Maximum number of files per single tool call (default 10). */
+  maxFilesPerCall?: number;
+  /** Disallow local `filePath` disk reads (e.g. non-loopback remote MCP server mode). */
+  disallowLocalFilePaths?: boolean;
+  /** Optional allowed root directories when resolving `filePath` (enforced via realpath). */
+  allowedFileRoots?: readonly string[];
+}
+
 export interface CoreOptions extends CorePorts {
   fetch?: FetchLike;
   fieldCacheTtlMs?: number;
   now?: () => number;
+  attachments?: AttachmentSecurityOptions;
 }
 
 export type JiraQueryScope =
@@ -161,6 +173,41 @@ export interface Attachment {
   mimeType: string;
   created: string;
   content: string;
+}
+
+export interface AttachmentInput {
+  /** Local filesystem path to upload (mutually exclusive with contentBase64). */
+  filePath?: string;
+  /** Base64-encoded file bytes (mutually exclusive with filePath; requires filename). */
+  contentBase64?: string;
+  /** Filename override (required when using contentBase64; defaults to basename(filePath)). */
+  filename?: string;
+  /** Optional MIME type hint (defaults to extension-inferred MIME or application/octet-stream). */
+  mimeType?: string;
+}
+
+export interface PreparedAttachment {
+  filename: string;
+  mimeType: string;
+  data: Uint8Array;
+}
+
+export interface AddCommentOptions {
+  attachments?: readonly AttachmentInput[];
+  appendAttachmentRefs?: boolean;
+}
+
+export interface CommentWithAttachments extends Comment {
+  uploadedAttachments?: Attachment[];
+}
+
+export interface TransitionIssueOptions {
+  attachments?: readonly AttachmentInput[];
+  appendAttachmentRefs?: boolean;
+}
+
+export interface TransitionIssueResult {
+  uploadedAttachments: Attachment[];
 }
 
 export interface Comment {
@@ -395,6 +442,11 @@ export interface JiraApiProfile {
   getIssue(key: string, fields: string[] | undefined, ctx: CoreContext): Promise<Issue>;
   getComments(key: string, ctx: CoreContext): Promise<Comment[]>;
   addComment(key: string, body: string, ctx: CoreContext): Promise<Comment>;
+  addAttachments(
+    key: string,
+    files: readonly PreparedAttachment[],
+    ctx: CoreContext,
+  ): Promise<Attachment[]>;
   getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]>;
   addWorklog(key: string, input: AddWorklogInput, ctx: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx: CoreContext): Promise<Transition[]>;
@@ -443,7 +495,17 @@ export interface JiraCore {
   searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>>;
   getIssue(key: string, fields?: string[], ctx?: CoreContext): Promise<Issue>;
   getComments(key: string, ctx?: CoreContext): Promise<Comment[]>;
-  addComment(key: string, body: string, ctx?: CoreContext): Promise<Comment>;
+  addComment(
+    key: string,
+    body: string,
+    ctx?: CoreContext,
+    opts?: AddCommentOptions,
+  ): Promise<CommentWithAttachments>;
+  addAttachments(
+    key: string,
+    attachments: readonly AttachmentInput[],
+    ctx?: CoreContext,
+  ): Promise<Attachment[]>;
   getWorklogs(key: string, ctx?: CoreContext): Promise<Worklog[]>;
   addWorklog(key: string, input: AddWorklogInput, ctx?: CoreContext): Promise<Worklog>;
   getTransitions(key: string, ctx?: CoreContext): Promise<Transition[]>;
@@ -453,7 +515,8 @@ export interface JiraCore {
     fields?: Record<string, unknown>,
     ctx?: CoreContext,
     comment?: string,
-  ): Promise<void>;
+    opts?: TransitionIssueOptions,
+  ): Promise<TransitionIssueResult | void>;
   assignIssue(key: string, input: AssignIssueInput, ctx?: CoreContext): Promise<void>;
   searchUsers(query: string, maxResults?: number, ctx?: CoreContext): Promise<User[]>;
   getMyself(ctx?: CoreContext): Promise<User>;

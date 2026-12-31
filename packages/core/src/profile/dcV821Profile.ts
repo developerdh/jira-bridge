@@ -3,6 +3,7 @@ import type {
   ActivitySearchPage,
   ActivitySearchRequest,
   AddWorklogInput,
+  Attachment,
   Comment,
   CoreContext,
   CreateMeta,
@@ -17,6 +18,7 @@ import type {
   Logger,
   NormalizedSearchRequest,
   Page,
+  PreparedAttachment,
   Project,
   ProjectVersion,
   Status,
@@ -36,6 +38,7 @@ import {
   dedupeStatuses,
   formatJiraStartedTimestamp,
   normalizeActivityIssue,
+  normalizeAttachment,
   normalizeComment,
   normalizeFieldCatalogEntry,
   normalizeFieldMeta,
@@ -108,6 +111,8 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
     path: string,
     opts?: {
       body?: unknown;
+      rawBody?: BodyInit;
+      extraHeaders?: Record<string, string>;
       timeoutMs?: number;
       expectNoContent?: boolean;
       ctx?: CoreContext;
@@ -117,8 +122,12 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
     return jiraHttpRequest<T>({
       method,
       url: `${apiRoot}${path}`,
-      headers: authHeader(activeCred),
+      headers: {
+        ...authHeader(activeCred),
+        ...(opts?.extraHeaders ?? {}),
+      },
       body: opts?.body,
+      rawBody: opts?.rawBody,
       timeoutMs: opts?.timeoutMs ?? timeoutMs,
       expectNoContent: opts?.expectNoContent,
       secretToRedact: activeCred.token,
@@ -243,6 +252,31 @@ export function createDcV821Profile(options: DcV821ProfileOptions): InternalDcV8
         ctx,
       });
       return normalizeComment(data);
+    },
+
+    async addAttachments(
+      key: string,
+      files: readonly PreparedAttachment[],
+      ctx: CoreContext,
+    ): Promise<Attachment[]> {
+      const form = new FormData();
+      for (const file of files) {
+        // Copy into a fresh ArrayBuffer-backed Uint8Array for strict TS 5.8 BlobPart compatibility
+        const bytes = new Uint8Array(file.data.byteLength);
+        bytes.set(file.data);
+        const blob = new Blob([bytes], { type: file.mimeType });
+        form.append('file', blob, file.filename);
+      }
+      const data = await request<unknown[]>(
+        'POST',
+        `/issue/${encodeURIComponent(key)}/attachments`,
+        {
+          rawBody: form,
+          extraHeaders: { 'X-Atlassian-Token': 'no-check' },
+          ctx,
+        },
+      );
+      return Array.isArray(data) ? data.map((raw) => normalizeAttachment(raw, baseUrl)) : [];
     },
 
     async getWorklogs(key: string, ctx: CoreContext): Promise<Worklog[]> {

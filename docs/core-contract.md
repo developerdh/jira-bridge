@@ -299,7 +299,7 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `network` | 连接失败或超时 |
 | `internal` | 未分类内部异常的兜底码 |
 
-## 工具清单（唯一全集，17 个）
+## 工具清单（唯一全集，20 个）
 
 所有工具统一支持可选 `connection?: string`（`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`）；`ToolDefinition.inputSchema` 与下文规范 JSON Schema 完全一致。
 
@@ -308,9 +308,10 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
 | `jira_search_issues` | read | `scope: JiraQueryScope`、`maxResults?`（默认 30，1~100）、`startAt?`（默认 0）、`fields?`（字段 ID 数组，动态白名单并集）、`connection?` | `Page<Issue>`（含 `hasMore`） |
 | `jira_get_issue` | read | `key: string`、`fields?`（字段 ID 数组，动态白名单并集；缺省返回 11 项基础 + 8 项非空扩展系统字段 + 全部非空自定义字段）、`connection?` | `Issue` |
 | `jira_get_comments` | read | `key: string`、`connection?` | `Comment[]` |
-| `jira_add_comment` | write | `key: string`、`body: string`（纯文本，wiki 兼容子集，1~32767 字符且非纯空白）、`connection?` | `Comment` |
+| `jira_add_comment` | write | `key: string`、`body: string`（纯文本，wiki 兼容子集，1~32767 字符且非纯空白）、`attachments?: AttachmentInput[]`（可选，1~10 个，先预校验上传再发评论）、`appendAttachmentRefs?: boolean`（默认 `true`，自动追加缺失的 `!img!` / `[^file]`）、`connection?` | `Comment`（带附件时附加 `uploadedAttachments: Attachment[]`） |
+| `jira_add_attachment` | write | `key: string`、`attachments: AttachmentInput[]`（1~10 个，单文件 ≤ 20 MiB；每项互斥传本地 `filePath` 或 `contentBase64` + `filename`，可选 `mimeType`）、`connection?` | `Attachment[]`（`POST /issue/{key}/attachments`，`X-Atlassian-Token: no-check`） |
 | `jira_get_transitions` | read | `key: string`、`connection?` | `Transition[]`（含 `requiredFields` 与 `screenFields`） |
-| `jira_transition_issue` | write | `key: string`、`transitionId: string`、`fields?: Record<string, unknown>`、`comment?: string`（可选流转备注，1~32767 字符且非纯空白，随 `update.comment` 原子写入）、`connection?` | `void` |
+| `jira_transition_issue` | write | `key: string`、`transitionId: string`、`fields?: Record<string, unknown>`、`comment?: string`（可选流转备注，1~32767 字符且非纯空白）、`attachments?: AttachmentInput[]`（可选，1~10 个，本地流转校验通过后上传）、`appendAttachmentRefs?: boolean`（默认 `true`）、`connection?` | `void`（带附件时返回 `{ uploadedAttachments: Attachment[] }`） |
 | `jira_assign_issue` | write | `key: string`、`user?: string`、`toCurrentUser?: true`（二者互斥必填其一；DC `user` 取 `User.name` 且非纯空白；首期不支持取消指派）、`connection?` | `void` |
 | `jira_search_users` | read | `query: string`（≥2 字符）、`maxResults?`（默认 20，1~50）、`connection?` | `User[]` |
 | `jira_get_myself` | read | `connection?` | `User` |
@@ -485,6 +486,13 @@ type JiraQueryScope = { projectKey?: string; jql?: string }; // 互斥且必填�
   - 类型不符、值不在 `allowedValues`、`supported: false` 的字段类型 → `validation`，不发送 `POST /transitions`。`allowedValues` 校验兼容对象形态（按 `id`、`value` 或 `name` 匹配 `FieldOption.id`/`FieldOption.value`）与裸字符串值。
   - 支持类型透传；工具描述给出常见字段值形状示例（含 `resolution`/`priority`/`option`/`user`/`array`）。
 - 本地校验通过后发送 `POST /issue/{key}/transitions`；当显式传入可选 `comment`（1~32767 字符且非纯空白，空白/超长在发送任何请求前返回 `validation`）时，若目标流转带界面（`hasScreen === true`）则在请求体中附带 `update: { comment: [{ add: { body: comment } }] }` 原子写入，若目标流转无界面（`hasScreen === false`，Jira DC 会静默丢弃 `update.comment`）则在流转成功后自动补调 `POST /issue/{key}/comment` 写入备注；工作流 validator 触发的 Jira 400 归一化为 `validation` 错误并附 Jira 原始明细（本地校验错误不含 Jira 原始明细）。
+
+### 附件上传与组合写契约
+
+- `jira_add_attachment` 与 `jira_add_comment` / `jira_transition_issue` 的可选 `attachments` 共享同一预校验管线：单次 1~10 个文件、单文件 ≤ 20 MiB；每项互斥传入 `filePath`（本地常规文件）或 `contentBase64` + `filename`；文件名禁止路径分隔符与控制字符（1~255 字符）；支持通过 `CoreOptions.attachments` 配置 `allowedFileRoots`（`realpath` 边界校验）与 `disallowLocalFilePaths`（非回环 MCP 服务器模式强制开启）。
+- `POST /rest/api/2/issue/{key}/attachments` 使用 `multipart/form-data`（`file` 字段）与请求头 `X-Atlassian-Token: no-check`，HTTP `413` 映射为 `validation`。
+- 组合调用顺序：`jira_add_comment` 先完成全量本地校验再上传附件并写评论；`jira_transition_issue` 先完成本地流转元数据与字段校验再上传附件并执行流转。若附件上传成功但后续写评论或流转失败，抛出错误的 `detail` 携带 `partialSuccess: true` 与 `uploadedAttachments: Attachment[]`，避免调用方重复上传。
+- 二进制/图片附件内容不经过文本脱敏器，调用方在上传前须确认文件内容可发往 Jira。
 
 ### 创建 Issue 预留
 

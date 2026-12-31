@@ -15,6 +15,51 @@ const PROJECT_KEY_PROP: JsonSchema = {
   pattern: '^[A-Za-z][A-Za-z0-9_]*$',
 };
 
+const ATTACHMENT_ITEM_SCHEMA: JsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    filePath: {
+      type: 'string',
+      minLength: 1,
+      description:
+        'Local filesystem path to read and upload (local/loopback mode; disabled in remote MCP server mode). Provide either filePath or contentBase64.',
+    },
+    contentBase64: {
+      type: 'string',
+      minLength: 1,
+      description:
+        'Base64-encoded file bytes (requires filename). Provide either filePath or contentBase64.',
+    },
+    filename: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 255,
+      description:
+        'Attachment filename (required when using contentBase64; optional display name override for filePath).',
+    },
+    mimeType: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 128,
+      description: 'Optional MIME type hint (e.g. "image/png", "text/plain").',
+    },
+  },
+  oneOf: [
+    { required: ['filePath'], not: { required: ['contentBase64'] } },
+    { required: ['contentBase64', 'filename'], not: { required: ['filePath'] } },
+  ],
+};
+
+const ATTACHMENTS_ARRAY_PROP: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  maxItems: 10,
+  items: ATTACHMENT_ITEM_SCHEMA,
+  description:
+    'Files to upload (1..10 items, max 20 MiB per file). Each item provides either filePath (local) or contentBase64 + filename.',
+};
+
 export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
   jira_search_issues: {
     type: 'object',
@@ -69,6 +114,23 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
     properties: {
       key: ISSUE_KEY_PROP,
       body: { type: 'string', minLength: 1, maxLength: 32767 },
+      attachments: ATTACHMENTS_ARRAY_PROP,
+      appendAttachmentRefs: {
+        type: 'boolean',
+        default: true,
+        description:
+          'When attachments are provided, automatically append Jira wiki references (!img! / [^file]) not already present in body (default true).',
+      },
+      connection: CONNECTION_PROP,
+    },
+  },
+  jira_add_attachment: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['key', 'attachments'],
+    properties: {
+      key: ISSUE_KEY_PROP,
+      attachments: ATTACHMENTS_ARRAY_PROP,
       connection: CONNECTION_PROP,
     },
   },
@@ -162,6 +224,13 @@ export const TOOL_INPUT_SCHEMAS: Record<string, JsonSchema> = {
         minLength: 1,
         maxLength: 32767,
         description: 'Optional transition comment (1..32767 chars, non-whitespace)',
+      },
+      attachments: ATTACHMENTS_ARRAY_PROP,
+      appendAttachmentRefs: {
+        type: 'boolean',
+        default: true,
+        description:
+          'When both attachments and comment are provided, automatically append Jira wiki references (!img! / [^file]) not already present in comment (default true).',
       },
       connection: CONNECTION_PROP,
     },

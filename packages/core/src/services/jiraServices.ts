@@ -1,9 +1,13 @@
 import type {
   ActivityEventType,
   ActivityPage,
+  AddCommentOptions,
   AddWorklogInput,
   AssignIssueInput,
+  Attachment,
+  AttachmentInput,
   Comment,
+  CommentWithAttachments,
   CoreContext,
   CoreOptions,
   CreateIssueInput,
@@ -19,11 +23,13 @@ import type {
   SearchIssuesInput,
   Status,
   Transition,
+  TransitionIssueOptions,
+  TransitionIssueResult,
   User,
   VersionIssueCounts,
   Worklog,
 } from '../dto/types.js';
-import { JiraBridgeError } from '../errors/index.js';
+import { JiraBridgeError, toJiraBridgeError } from '../errors/index.js';
 import { resolveExecutionContext } from '../ports/index.js';
 import { createDcV821Profile, type InternalDcV821Profile } from '../profile/dcV821Profile.js';
 import {
@@ -46,6 +52,10 @@ import {
   MAX_ACTIVITY_MAX_ISSUES,
   flattenActivityEvents,
 } from './activity.js';
+import {
+  appendAttachmentReferences,
+  prepareAttachments,
+} from './attachments.js';
 import { validateTransitionLocally } from './transitionValidator.js';
 
 export const DEFAULT_SEARCH_MAX_RESULTS = 30;
@@ -61,7 +71,19 @@ export interface JiraServiceLayer {
   searchIssues(input: SearchIssuesInput, ctx?: CoreContext): Promise<Page<Issue>>;
   getIssue(key: string, fields?: string[], ctx?: CoreContext, connection?: string): Promise<Issue>;
   getComments(key: string, ctx?: CoreContext, connection?: string): Promise<Comment[]>;
-  addComment(key: string, body: string, ctx?: CoreContext, connection?: string): Promise<Comment>;
+  addComment(
+    key: string,
+    body: string,
+    ctx?: CoreContext,
+    connection?: string,
+    opts?: AddCommentOptions,
+  ): Promise<CommentWithAttachments>;
+  addAttachments(
+    key: string,
+    attachments: readonly AttachmentInput[],
+    ctx?: CoreContext,
+    connection?: string,
+  ): Promise<Attachment[]>;
   getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]>;
   addWorklog(
     key: string,
@@ -77,7 +99,8 @@ export interface JiraServiceLayer {
     ctx?: CoreContext,
     connection?: string,
     comment?: string,
-  ): Promise<void>;
+    opts?: TransitionIssueOptions,
+  ): Promise<TransitionIssueResult | void>;
   assignIssue(
     key: string,
     input: AssignIssueInput,
@@ -244,7 +267,8 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       body: string,
       ctx?: CoreContext,
       connection?: string,
-    ): Promise<Comment> {
+      opts?: AddCommentOptions,
+    ): Promise<CommentWithAttachments> {
       assertValidIssueKey(key);
       if (
         typeof body !== 'string' ||
@@ -257,8 +281,61 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
           `Comment body must be 1..${MAX_COMMENT_LENGTH} characters and not whitespace-only`,
         );
       }
+
+      const rawAttachments = opts?.attachments;
+      const hasAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
+      const prepared = hasAttachments
+        ? await prepareAttachments(rawAttachments, options.attachments)
+        : undefined;
+
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
-      return profile.addComment(key, body, effectiveCtx);
+      if (!prepared) {
+        return profile.addComment(key, body, effectiveCtx);
+      }
+
+      const uploaded = await profile.addAttachments(key, prepared, effectiveCtx);
+      const finalBody = appendAttachmentReferences(
+        body,
+        uploaded,
+        opts?.appendAttachmentRefs !== false,
+      );
+      if (finalBody.length > MAX_COMMENT_LENGTH) {
+        throw new JiraBridgeError(
+          'validation',
+          `Comment body with attachment references exceeds ${MAX_COMMENT_LENGTH} characters`,
+          { partialSuccess: true, uploadedAttachments: uploaded },
+        );
+      }
+
+      try {
+        const comment = await profile.addComment(key, finalBody, effectiveCtx);
+        return { ...comment, uploadedAttachments: uploaded };
+      } catch (err) {
+        const base = toJiraBridgeError(err);
+        const prevDetail =
+          base.detail && typeof base.detail === 'object' && !Array.isArray(base.detail)
+            ? (base.detail as Record<string, unknown>)
+            : base.detail !== undefined
+              ? { cause: base.detail }
+              : {};
+        throw new JiraBridgeError(base.code, base.message, {
+          ...prevDetail,
+          partialSuccess: true,
+          uploadedAttachments: uploaded,
+        });
+      }
+    },
+
+    async addAttachments(
+      key: string,
+      attachments: readonly AttachmentInput[],
+      ctx?: CoreContext,
+      connection?: string,
+    ): Promise<Attachment[]> {
+      assertValidIssueKey(key);
+      const prepared = await prepareAttachments(attachments, options.attachments);
+      const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
+      return profile.addAttachments(key, prepared, effectiveCtx);
     },
 
     async getWorklogs(key: string, ctx?: CoreContext, connection?: string): Promise<Worklog[]> {
@@ -383,7 +460,8 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
       ctx?: CoreContext,
       connection?: string,
       comment?: string,
-    ): Promise<void> {
+      opts?: TransitionIssueOptions,
+    ): Promise<TransitionIssueResult | void> {
       assertValidIssueKey(key);
       if (typeof transitionId !== 'string' || transitionId.trim().length === 0) {
         throw new JiraBridgeError('validation', 'transitionId must be a non-empty string');
@@ -401,18 +479,67 @@ export function createJiraServices(options: CoreOptions = {}): JiraServiceLayer 
         );
       }
 
+      const rawAttachments = opts?.attachments;
+      const hasAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
+      const prepared = hasAttachments
+        ? await prepareAttachments(rawAttachments, options.attachments)
+        : undefined;
+
       const { profile, effectiveCtx } = await createProfileForCall(ctx, connection);
-      // Read transitions metadata once internally before local schema validation (C-08)
+      // Read transitions metadata and run local schema validation BEFORE uploading attachments (C-08)
       const transitions = await profile.getTransitions(key, effectiveCtx);
       const target = validateTransitionLocally(transitions, transitionId, fields);
-      if (comment !== undefined && !target.hasScreen) {
-        // Jira DC silently ignores update.comment on screenless transitions (hasScreen: false);
-        // run the transition then post the comment explicitly so it is never dropped.
-        await profile.transition(key, transitionId, fields, effectiveCtx);
-        await profile.addComment(key, comment, effectiveCtx);
-        return;
+
+      let uploaded: Attachment[] | undefined;
+      let effectiveComment = comment;
+      if (prepared) {
+        uploaded = await profile.addAttachments(key, prepared, effectiveCtx);
+        if (effectiveComment !== undefined) {
+          effectiveComment = appendAttachmentReferences(
+            effectiveComment,
+            uploaded,
+            opts?.appendAttachmentRefs !== false,
+          );
+          if (effectiveComment.length > MAX_COMMENT_LENGTH) {
+            throw new JiraBridgeError(
+              'validation',
+              `Transition comment with attachment references exceeds ${MAX_COMMENT_LENGTH} characters`,
+              { partialSuccess: true, uploadedAttachments: uploaded },
+            );
+          }
+        }
       }
-      await profile.transition(key, transitionId, fields, effectiveCtx, comment);
+
+      try {
+        if (effectiveComment !== undefined && !target.hasScreen) {
+          // Jira DC silently ignores update.comment on screenless transitions (hasScreen: false);
+          // run the transition then post the comment explicitly so it is never dropped.
+          await profile.transition(key, transitionId, fields, effectiveCtx);
+          await profile.addComment(key, effectiveComment, effectiveCtx);
+        } else {
+          await profile.transition(key, transitionId, fields, effectiveCtx, effectiveComment);
+        }
+      } catch (err) {
+        if (uploaded) {
+          const base = toJiraBridgeError(err);
+          const prevDetail =
+            base.detail && typeof base.detail === 'object' && !Array.isArray(base.detail)
+              ? (base.detail as Record<string, unknown>)
+              : base.detail !== undefined
+                ? { cause: base.detail }
+                : {};
+          throw new JiraBridgeError(base.code, base.message, {
+            ...prevDetail,
+            partialSuccess: true,
+            uploadedAttachments: uploaded,
+          });
+        }
+        throw err;
+      }
+
+      if (uploaded) {
+        return { uploadedAttachments: uploaded };
+      }
     },
 
     async assignIssue(

@@ -67,8 +67,8 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
       name: string;
       inputSchema: unknown;
     }>;
-    expect(tools).toHaveLength(19);
-    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(19);
+    expect(tools).toHaveLength(20);
+    expect(Object.keys(TOOL_INPUT_SCHEMAS)).toHaveLength(20);
     for (const t of tools) {
       expect(t.inputSchema).toEqual(TOOL_INPUT_SCHEMAS[t.name]);
     }
@@ -272,5 +272,70 @@ describe('MCP tool exposure, schema alignment & serialization (Tasks 8.1 ~ 8.2)'
     });
     expect(badRes.result.isError).toBe(true);
     expect(JSON.parse(badRes.result.content[0].text).code).toBe('validation');
+  });
+
+  it('blocks local filePath attachment uploads in non-loopback server mode while allowing contentBase64', async () => {
+    const fetchMock = vi.fn<FetchLike>(async (u) => {
+      if (String(u).endsWith('/attachments')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: '501',
+              filename: 'remote.txt',
+              size: 4,
+              mimeType: 'text/plain',
+              created: '2026-12-31T10:00:00.000+0800',
+              content: '/secure/attachment/501/remote.txt',
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected Jira URL: ${String(u)}`);
+    });
+
+    const { url, sessionId } = await setup(fetchMock);
+    const callTool = (id: number, name: string, args: unknown) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: ACCEPT_BOTH,
+          Authorization: 'Bearer tok',
+          'Mcp-Session-Id': sessionId,
+          'X-Jira-PAT': 'pat-live',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name, arguments: args },
+        }),
+      }).then((r) => r.json());
+
+    // Non-loopback server mode MUST reject local filePath
+    const blocked = await callTool(30, 'jira_add_attachment', {
+      key: 'PROJ-1',
+      attachments: [{ filePath: '/etc/passwd' }],
+    });
+    expect(blocked.result.isError).toBe(true);
+    expect(JSON.parse(blocked.result.content[0].text).code).toBe('validation');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Base64 upload succeeds
+    const ok = await callTool(31, 'jira_add_attachment', {
+      key: 'PROJ-1',
+      attachments: [
+        { contentBase64: Buffer.from('test').toString('base64'), filename: 'remote.txt' },
+      ],
+    });
+    expect(ok.result.isError).toBeUndefined();
+    expect(JSON.parse(ok.result.content[0].text)).toEqual([
+      expect.objectContaining({
+        id: '501',
+        filename: 'remote.txt',
+        content: 'https://jira-b.example.com/secure/attachment/501/remote.txt',
+      }),
+    ]);
   });
 });

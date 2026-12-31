@@ -86,6 +86,12 @@ function validateNode(value: unknown, schema: JsonSchema, path: string): string[
   }
 
   if (Array.isArray(value)) {
+    if (typeof schema.minItems === 'number' && value.length < schema.minItems) {
+      errors.push(`${path}: must contain at least ${schema.minItems} item(s)`);
+    }
+    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) {
+      errors.push(`${path}: must contain at most ${schema.maxItems} item(s)`);
+    }
     if (schema.items && isPlainObject(schema.items)) {
       for (let i = 0; i < value.length; i++) {
         errors.push(...validateNode(value[i], schema.items as JsonSchema, `${path}[${i}]`));

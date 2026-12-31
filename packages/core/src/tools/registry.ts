@@ -1,5 +1,6 @@
 import type {
   AddWorklogInput,
+  AttachmentInput,
   GetActivityOptions,
   ListVersionsOptions,
   AssignIssueInput,
@@ -96,12 +97,31 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
     defineTool(
       'jira_add_comment',
       'write',
-      'Add a plain-text / Jira wiki-compatible comment (1..32767 chars, non-whitespace) to a Jira issue.',
+      'Add a plain-text / Jira wiki-compatible comment (1..32767 chars, non-whitespace) to a Jira issue, optionally uploading 1..10 attachments in the same call and auto-appending wiki references.',
       ['comment.write'],
       (args, ctx) =>
         services.addComment(
           args.key as string,
           args.body as string,
+          ctx,
+          args.connection as string | undefined,
+          args.attachments !== undefined
+            ? {
+                attachments: args.attachments as readonly AttachmentInput[],
+                appendAttachmentRefs: args.appendAttachmentRefs as boolean | undefined,
+              }
+            : undefined,
+        ),
+    ),
+    defineTool(
+      'jira_add_attachment',
+      'write',
+      'Upload 1..10 attachment files (max 20 MiB each) to a Jira issue via multipart/form-data. Each item accepts either a local filePath (local/dsh mode) or contentBase64 + filename.',
+      ['attachment.write'],
+      (args, ctx) =>
+        services.addAttachments(
+          args.key as string,
+          args.attachments as readonly AttachmentInput[],
           ctx,
           args.connection as string | undefined,
         ),
@@ -161,7 +181,7 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
     defineTool(
       'jira_transition_issue',
       'write',
-      'Transition a Jira issue to another workflow status with optional screen fields and an optional transition comment (1..32767 chars, non-whitespace, written atomically via Jira update.comment). Common field shapes: resolution={ name: "Done" } or { id: "10000" }, priority={ name: "High" }, option={ value: "Yes" }, user={ name: "alice" }, array=[{ name: "v1.0" }] or ["labelA"].',
+      'Transition a Jira issue to another workflow status with optional screen fields, an optional transition comment (1..32767 chars, non-whitespace), and optional attachments (1..10 files uploaded after local transition validation). Common field shapes: resolution={ name: "Done" } or { id: "10000" }, priority={ name: "High" }, option={ value: "Yes" }, user={ name: "alice" }, array=[{ name: "v1.0" }] or ["labelA"].',
       ['transition.write'],
       (args, ctx) =>
         services.transitionIssue(
@@ -171,6 +191,12 @@ export function buildCoreToolDefinitions(services: JiraServiceLayer): ToolDefini
           ctx,
           args.connection as string | undefined,
           args.comment as string | undefined,
+          args.attachments !== undefined
+            ? {
+                attachments: args.attachments as readonly AttachmentInput[],
+                appendAttachmentRefs: args.appendAttachmentRefs as boolean | undefined,
+              }
+            : undefined,
         ),
     ),
     defineTool(

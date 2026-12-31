@@ -107,6 +107,9 @@ export function createStreamableHttpServer(options: McpServerOptions): Streamabl
     logger: config.logger,
     fetch: config.fetch,
     now: config.now,
+    attachments: {
+      disallowLocalFilePaths: !config.isLoopback,
+    },
   });
   const sessionStore = createInMemorySessionStore({
     ttlMs: config.session.ttlMs,

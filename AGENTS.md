@@ -7,7 +7,7 @@
 
 面向 Jira Data Center（当前接入基于 v8.21 REST API v2）的 Agent 无关能力层，包含两个独立包：
 
-- **`@jira-bridge/core`**：零运行期外部依赖的核心库，提供 Jira REST API v2 客户端、DTO 归一化、19 个工具与规范 JSON Schema、输出脱敏与可选 Port 注入。
+- **`@jira-bridge/core`**：零运行期外部依赖的核心库，提供 Jira REST API v2 客户端、DTO 归一化、20 个工具与规范 JSON Schema、输出脱敏与可选 Port 注入。
 - **`@jira-bridge/mcp-server`**：选装 Streamable HTTP MCP 服务端（支持 MCP 2025-06-18），提供会话管理、两层鉴权（`Authorization` + `X-Jira-PAT`）与 CORS 白名单。
 
 硬性约束（改动前先确认没破坏）：
@@ -42,7 +42,7 @@ pnpm verify:all       # 依次执行 build、typecheck、check:boundary、test
 | `packages/core/src/profile/dcV821Profile.ts` | Jira DC v8.21 REST API v2 协议适配（请求、分页、直写） |
 | `packages/core/src/profile/normalizers.ts` | 字段归一化、`timeTracking` / `worklog` 解析与时间格式转换 |
 | `packages/core/src/services/jiraServices.ts` | 业务服务层：入参校验、必填字段校验、字段目录缓存与连接解析 |
-| `packages/core/src/tools/schemas.ts` | 19 个工具的规范 JSON Schema（`TOOL_INPUT_SCHEMAS`） |
+| `packages/core/src/tools/schemas.ts` | 20 个工具的规范 JSON Schema（`TOOL_INPUT_SCHEMAS`） |
 | `packages/core/src/tools/registry.ts` | `ToolRegistry` 注册表（`read` / `write` / `metadata`）、策略过滤与脱敏包装 |
 | `packages/core/src/security/` | 敏感信息脱敏、`environment` 结构化 Mock 与 `boundBaseUrl` 校验 |
 | `packages/core/src/ports/` | 可选 Port（`CredentialsProvider` / `ConfigStore` / `Logger`）默认实现与降级 |

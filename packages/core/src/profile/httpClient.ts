@@ -6,6 +6,8 @@ export interface HttpRequestOptions {
   url: string;
   headers: Record<string, string>;
   body?: unknown;
+  /** Raw BodyInit (e.g. FormData for multipart uploads); skips JSON Content-Type header. */
+  rawBody?: BodyInit;
   timeoutMs: number;
   expectNoContent?: boolean;
   secretToRedact?: string;
@@ -44,10 +46,12 @@ export async function jiraHttpRequest<T>(options: HttpRequestOptions): Promise<T
     Accept: 'application/json',
     ...options.headers,
   };
-  let serializedBody: string | undefined;
-  if (options.body !== undefined) {
+  let requestBody: BodyInit | undefined;
+  if (options.rawBody !== undefined) {
+    requestBody = options.rawBody;
+  } else if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';
-    serializedBody = JSON.stringify(options.body);
+    requestBody = JSON.stringify(options.body);
   }
 
   let response: Response;
@@ -55,7 +59,7 @@ export async function jiraHttpRequest<T>(options: HttpRequestOptions): Promise<T
     response = await fetchFn(options.url, {
       method: options.method,
       headers,
-      body: serializedBody,
+      body: requestBody,
       redirect: 'manual',
       signal: controller.signal,
     });
@@ -121,6 +125,14 @@ export async function jiraHttpRequest<T>(options: HttpRequestOptions): Promise<T
 
   if (status === 404) {
     throw new JiraBridgeError('not-found', 'Requested Jira resource was not found (404)');
+  }
+
+  if (status === 413) {
+    throw new JiraBridgeError(
+      'validation',
+      'Jira rejected the request because the payload or attachment is too large (413)',
+      { status },
+    );
   }
 
   if (status === 429) {

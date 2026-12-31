@@ -372,7 +372,7 @@ describe('Streamable HTTP transport, sessions & two-layer auth (Tasks 7.2 ~ 7.4)
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
     });
     expect(listRes.status).toBe(200);
-    expect((await listRes.json()).result.tools).toHaveLength(19);
+    expect((await listRes.json()).result.tools).toHaveLength(20);
 
     // 9. tools/call missing X-Jira-PAT -> 400 + -32602, no Jira call
     const callNoPat = await fetch(url, {
