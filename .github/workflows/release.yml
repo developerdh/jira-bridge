@@ -141,7 +141,7 @@ jobs:
           TARGET_PKG: ${{ steps.target.outputs.target_pkg }}
         run: |
           mkdir -p release-artifacts
-          pnpm --filter "${TARGET_PKG}" pack --pack-destination ../../release-artifacts
+          pnpm --filter "${TARGET_PKG}" pack --pack-destination ./release-artifacts
           ls -lh release-artifacts
 
       - name: Publish to npm (OIDC Trusted Publishing)
