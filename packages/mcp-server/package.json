@@ -46,6 +46,6 @@
     "test": "vitest run --root ../.. packages/mcp-server/test"
   },
   "dependencies": {
-    "@jira-bridge/core": "workspace:0.1.2"
+    "@jira-bridge/core": "workspace:0.1.3"
   }
 }

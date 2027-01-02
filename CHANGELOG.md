@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### 新增
+
+- `@jira-bridge/mcp-server` 接入附件能力：非回环监听时拒绝本地 `filePath`、仅接受 `contentBase64` 内容；回环监听不受影响。
+
+## [0.1.3] - 2027-01-02
+
+### 新增
+
+- `@jira-bridge/core` 升级至 `0.1.3`；`@jira-bridge/mcp-server` 本版本未发布，npm 上保持 `0.1.2`。
+- 新增 Issue 附件工具 `jira_issue_attachment`（`write`），按 `action` 区分 `add`（默认）/ `list` / `delete`：上传与列表返回 `Attachment[]`，删除按 `attachmentId` 执行并返回 `{ deleted: true, attachmentId }`。
+- `jira_add_comment` 与 `jira_transition_issue` 新增可选 `attachments` 与 `appendAttachmentRefs`（默认 `true`）：评论或流转时一并上传附件并自动补齐缺失的附件引用；附件已上传但后续写入失败时，错误 `detail` 携带 `partialSuccess: true` 与 `uploadedAttachments`，避免重复上传。
+- 附件上传统一限制：单次 1~10 个文件、单文件 ≤ 20 MiB，每项互斥传入 `filePath` 或 `contentBase64` + `filename`；`CoreOptions.attachments` 支持 `maxFileBytes` / `maxFilesPerCall` / `allowedFileRoots`（`realpath` 边界校验）与 `disallowLocalFilePaths` 策略配置。
+- `ToolRegistry` 工具全集由 19 个扩展至 20 个；随包发布同版本 `core-contract.md` 与 `07-config-and-constraints.md`。
+
 ## [0.1.2] - 2026-12-30
 
 ### 新增

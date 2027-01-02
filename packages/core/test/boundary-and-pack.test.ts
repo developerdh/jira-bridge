@@ -14,12 +14,12 @@ describe('boundary & prepack checks (Tasks 1.1 ~ 1.3)', () => {
     expect(res.errors).toEqual([]);
   });
 
-  it('has zero shell/agent dependencies and version 0.1.2 in core package.json', () => {
+  it('has zero shell/agent dependencies and version 0.1.3 in core package.json', () => {
     const corePkg = JSON.parse(
       readFileSync(resolve(REPO_ROOT, 'packages/core/package.json'), 'utf8'),
     );
     expect(corePkg.name).toBe('@jira-bridge/core');
-    expect(corePkg.version).toBe('0.1.2');
+    expect(corePkg.version).toBe('0.1.3');
     expect(Object.keys(corePkg.dependencies ?? {})).toEqual([]);
     expect(corePkg.files).toContain('core-contract.md');
     expect(corePkg.files).toContain('07-config-and-constraints.md');

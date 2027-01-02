@@ -1,6 +1,6 @@
 # @jira-bridge/core 对外契约
 
-本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。当前版本 `0.1.2`。
+本文件是 `@jira-bridge/core` 的对外契约唯一事实源，与 `07-config-and-constraints.md`（源码仓位于 `docs/shared/`）经 prepack 复制随包同版本发布（C-15）。当前版本 `0.1.3`。
 
 ## 连接与执行上下文
 

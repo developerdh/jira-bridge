@@ -10,7 +10,7 @@
 
 ## 包关系与本地联调
 
-- 本仓含两个独立包：`@jira-bridge/core` 与选装 `@jira-bridge/mcp-server`，当前版本均为 `0.1.2`；core 不依赖 MCP，两包均不依赖任何 agent 壳。
+- 本仓含两个独立包：`@jira-bridge/core`（当前版本 `0.1.3`）与选装 `@jira-bridge/mcp-server`（当前版本 `0.1.2`）；core 不依赖 MCP，两包均不依赖任何 agent 壳。
 - 发布顺序：先 `@jira-bridge/core`，再 `@jira-bridge/mcp-server`；下游壳按 `@jira-bridge/core` 的精确版本依赖。
 - 本地联调：下游 `dsh-jira-panel` 通过包管理器 link 指向本仓 core 的构建产物；core 变更后重新构建，下游再刷新依赖与类型。
 - 随包文件：prepack 将 `docs/core-contract.md` 与 `docs/shared/07-config-and-constraints.md` 两份规范文件复制到 `packages/core` 包根目录并随包同版本发布（C-15）。

@@ -1,6 +1,6 @@
 {
   "name": "@jira-bridge/core",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Agent-independent Jira REST API core library",
   "license": "MIT",
   "author": "developerdh <xiaod_cy@126.com>",
